@@ -6,11 +6,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   LuBot,
+  LuCheck,
   LuChevronDown,
   LuKey,
+  LuPencil,
   LuPlus,
   LuRefreshCw,
+  LuSquare,
   LuTrash2,
+  LuX,
 } from "react-icons/lu";
 import { ChangeCard, type ChangeCardData } from "@/components/change-card";
 import {
@@ -73,6 +77,9 @@ interface AgentChatResult {
   cards: ChangeCardData[];
   usage?: { total_tokens: number } | null;
   steps_used?: number;
+  stepsUsed?: number;
+  run_id?: string;
+  runId?: string;
 }
 
 interface ChatMessageView {
@@ -80,10 +87,36 @@ interface ChatMessageView {
   content: string;
 }
 
-function ChatPanel({
+interface AgentSessionInfo {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  messageCount: number;
+}
+
+interface AgentSessionDetail {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  keyId?: string | null;
+  useAgent?: string | null;
+  profileId?: string | null;
+  autoApprove: boolean;
+  messages: { role: string; content: string; createdAt: string }[];
+}
+
+function resultRunId(result: AgentChatResult): string {
+  return result.runId ?? result.run_id ?? "";
+}
+
+function SessionChatPanel({
+  sessionId,
   keys,
   onNeedKeys,
 }: {
+  sessionId: string;
   keys: AiKeyInfo[];
   onNeedKeys: () => void;
 }) {
@@ -95,14 +128,57 @@ function ChatPanel({
   const [cards, setCards] = useState<ChangeCardData[]>([]);
   const [input, setInput] = useState("");
   const [running, setRunning] = useState(false);
+  const [runId, setRunId] = useState<string>("");
   const [fullAuto, setFullAuto] = useState(false);
   const [profiles, setProfiles] = useState<{ id: string; name: string }[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
-  const [activeRuns, setActiveRuns] = useState<
-    { run_id: string; label: string; step: string; elapsed_ms: number }[]
-  >([]);
   const [busyCards, setBusyCards] = useState<Set<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Load the persisted history + per-tab config so the user can leave this
+  // tab and come back later without losing the conversation.
+  useEffect(() => {
+    let cancelled = false;
+    invoke<AgentSessionDetail>("agent_session_get", { id: sessionId })
+      .then((session) => {
+        if (cancelled) return;
+        setMessages(
+          session.messages.map((m) => ({
+            role: m.role === "user" ? "user" : "assistant",
+            content: m.content,
+          })),
+        );
+        if (session.keyId) setSelectedKey(session.keyId);
+        if (session.useAgent) setUseAgent(session.useAgent);
+        if (session.profileId) setSelectedProfileId(session.profileId);
+        setFullAuto(session.autoApprove);
+      })
+      .catch(() => {
+        // Session deleted elsewhere — panel keeps working ephemerally.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionId]);
+
+  const persistConfig = useCallback(
+    (patch: {
+      keyId?: string | null;
+      useAgent?: string | null;
+      profileId?: string | null;
+      autoApprove?: boolean;
+    }) => {
+      invoke("agent_session_set_config", {
+        id: sessionId,
+        keyId: patch.keyId,
+        useAgent: patch.useAgent,
+        profileId: patch.profileId,
+        autoApprove: patch.autoApprove,
+      }).catch(() => {});
+    },
+    [sessionId],
+  );
 
   useEffect(() => {
     if (keys.length > 0 && !keys.some((k) => k.id === selectedKey)) {
@@ -141,24 +217,44 @@ function ChatPanel({
     (value: string) => {
       const profileId = value === "__none__" ? "" : value;
       setSelectedProfileId(profileId);
-      if (!profileId) return;
+      if (!profileId) {
+        persistConfig({ profileId: null });
+        return;
+      }
+      // Single write so rapid consecutive loads cannot clobber each other.
       const full = fullProfiles.find((p) => p.id === profileId);
-      if (!full) return;
+      const patch: {
+        keyId?: string | null;
+        useAgent?: string | null;
+        profileId?: string | null;
+        autoApprove?: boolean;
+      } = { profileId };
+      if (!full) {
+        persistConfig(patch);
+        return;
+      }
       if (full.agent_key_id && keys.some((k) => k.id === full.agent_key_id)) {
         setSelectedKey(full.agent_key_id);
         setUseAgent("");
+        patch.keyId = full.agent_key_id;
+        patch.useAgent = null;
       }
-      if (full.agent_id) setUseAgent(full.agent_id);
+      if (full.agent_id) {
+        setUseAgent(full.agent_id);
+        patch.useAgent = full.agent_id;
+      }
       setFullAuto(full.agent_auto_approve === true);
+      persistConfig(patch);
     },
-    [fullProfiles, keys],
+    [fullProfiles, keys, persistConfig],
   );
 
   const handleFullAutoChange = useCallback(
     async (checked: boolean) => {
       setFullAuto(checked);
-      // Persist per profile when a profile is in scope; otherwise the
-      // toggle applies to this chat session only.
+      persistConfig({ autoApprove: checked });
+      // Persist per profile when a profile is in scope, in addition to the
+      // per-tab session config above.
       if (selectedProfileId) {
         try {
           await invoke("update_profile_agent_auto_approve", {
@@ -170,7 +266,21 @@ function ChatPanel({
         }
       }
     },
-    [selectedProfileId, t],
+    [selectedProfileId, t, persistConfig],
+  );
+
+  const handleModelChange = useCallback(
+    (v: string) => {
+      if (v.startsWith("agent:")) {
+        setUseAgent(v.slice(6));
+        persistConfig({ useAgent: v.slice(6) });
+      } else {
+        setUseAgent("");
+        setSelectedKey(v);
+        persistConfig({ keyId: v, useAgent: null });
+      }
+    },
+    [persistConfig],
   );
 
   useEffect(() => {
@@ -179,25 +289,6 @@ function ChatPanel({
       el.scrollTop = el.scrollHeight;
     }
   });
-
-  useEffect(() => {
-    let cancelled = false;
-    const poll = () => {
-      void invoke<
-        { run_id: string; label: string; step: string; elapsed_ms: number }[]
-      >("agent_active_runs")
-        .then((runs) => {
-          if (!cancelled) setActiveRuns(runs);
-        })
-        .catch(() => {});
-    };
-    poll();
-    const timer = setInterval(poll, 3000);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, []);
 
   const send = async () => {
     const message = input.trim();
@@ -218,7 +309,9 @@ function ChatPanel({
         useAgent: useAgent || null,
         autoApprove: fullAuto,
         profileId: selectedProfileId || null,
+        sessionId,
       });
+      setRunId(resultRunId(result));
       setMessages((prev) => [
         ...prev,
         { role: "assistant", content: result.reply },
@@ -232,6 +325,15 @@ function ChatPanel({
     }
   };
 
+  const cancelThisRun = async () => {
+    if (!runId) return;
+    try {
+      await invoke("agent_cancel_run", { runId });
+    } catch (e) {
+      showErrorToast(translateBackendError(t, e));
+    }
+  };
+
   const confirmCard = async (id: string) => {
     setBusyCards((prev) => new Set(prev).add(id));
     try {
@@ -241,8 +343,17 @@ function ChatPanel({
       }>("agent_chat_confirm", { cardIds: [id] });
       const applied = result.applied.some((a) => a.id === id);
       if (applied) {
+        const title =
+          cards.find((c) => c.id === id)?.title ?? t("changeCard.confirm");
         showSuccessToast(t("changeCard.applied"));
         setCards((prev) => prev.filter((c) => c.id !== id));
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "assistant",
+            content: `${t("changeCard.applied")}: ${title}`,
+          },
+        ]);
       } else {
         const err = result.errors.find((e) => e.id === id);
         showErrorToast(err?.error ?? t("changeCard.applyFailed"));
@@ -268,16 +379,73 @@ function ChatPanel({
     }
   };
 
-  const stopAllRuns = async () => {
+  const confirmAllCards = async () => {
+    if (cards.length === 0 || bulkBusy) return;
+    setBulkBusy(true);
     try {
-      await Promise.all(
-        activeRuns.map((run) =>
-          invoke("agent_cancel_run", { runId: run.run_id }).catch(() => {}),
-        ),
-      );
-      showSuccessToast(t("agentChat.stopAllDone"));
+      const result = await invoke<{
+        applied: Array<{ id: string }>;
+        errors: Array<{ id: string; error: string }>;
+      }>("agent_chat_confirm", { cardIds: cards.map((c) => c.id) });
+      const appliedIds = new Set(result.applied.map((a) => a.id));
+      setCards((prev) => prev.filter((c) => !appliedIds.has(c.id)));
+      if (result.applied.length > 0) {
+        showSuccessToast(
+          t("agentChat.executedOk", { count: result.applied.length }),
+        );
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: "assistant",
+            content: t("agentChat.executedOk", {
+              count: result.applied.length,
+            }),
+          },
+        ]);
+      }
+      for (const err of result.errors) {
+        showErrorToast(err.error);
+      }
     } catch (e) {
       showErrorToast(translateBackendError(t, e));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const confirmAndContinue = async () => {
+    if (cards.length === 0 || running || bulkBusy) return;
+    setBulkBusy(true);
+    setRunning(true);
+    try {
+      const result = await invoke<AgentChatResult>(
+        "agent_chat_confirm_and_continue",
+        {
+          cardIds: cards.map((c) => c.id),
+          sessionId,
+          keyId: useAgent ? null : selectedKey || null,
+          model: null,
+          useAgent: useAgent || null,
+          autoApprove: fullAuto,
+          profileId: selectedProfileId || null,
+          followUp: null,
+        },
+      );
+      setRunId(resultRunId(result));
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: "assistant",
+          content: t("agentChat.executedOk", { count: cards.length }),
+        },
+        { role: "assistant", content: result.reply },
+      ]);
+      setCards(result.cards);
+    } catch (e) {
+      showErrorToast(translateBackendError(t, e));
+    } finally {
+      setBulkBusy(false);
+      setRunning(false);
     }
   };
 
@@ -317,12 +485,8 @@ function ChatPanel({
         <Select
           value={useAgent ? `agent:${useAgent}` : selectedKey}
           onValueChange={(v) => {
-            if (v.startsWith("agent:")) {
-              setUseAgent(v.slice(6));
-            } else {
-              setUseAgent("");
-              setSelectedKey(v);
-            }
+            if (v === "__divider__") return;
+            handleModelChange(v);
           }}
         >
           <SelectTrigger className="w-52">
@@ -369,15 +533,15 @@ function ChatPanel({
             {t("agentChat.fullAutomation")}
           </Label>
         </div>
-        {activeRuns.length > 0 && (
+        {running && runId && (
           <button
             type="button"
-            onClick={() => void stopAllRuns()}
-            title={activeRuns.map((r) => `${r.label}: ${r.step}`).join("\n")}
+            onClick={() => void cancelThisRun()}
+            title={t("agentChat.cancelRun")}
             className="flex shrink-0 items-center gap-1.5 rounded-full bg-warning/10 px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
           >
-            <span className="size-1.5 animate-pulse rounded-full bg-warning" />
-            {t("agentChat.activeRuns", { count: activeRuns.length })}
+            <LuSquare className="size-3" />
+            {t("agentChat.cancelRun")}
           </button>
         )}
       </div>
@@ -420,9 +584,34 @@ function ChatPanel({
 
       {cards.length > 0 && (
         <div className="space-y-2 border-t pt-3">
-          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {t("changeCard.sectionTitle")}
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              {t("changeCard.sectionTitle")}
+            </p>
+            <div className="flex shrink-0 items-center gap-1">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                disabled={bulkBusy || running}
+                onClick={() => void confirmAllCards()}
+              >
+                {t("agentChat.confirmAll")}
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="h-6 px-2 text-xs"
+                disabled={bulkBusy || running}
+                onClick={() => void confirmAndContinue()}
+                title={t("agentChat.confirmAndContinueHint")}
+              >
+                {t("agentChat.confirmAndContinue")}
+              </Button>
+            </div>
+          </div>
           <FadingScrollArea className="max-h-64">
             <div className="space-y-2 pr-1">
               {cards.map((card) => (
@@ -1115,10 +1304,127 @@ export function AiDialog({
   const { t } = useTranslation();
   const { keys, loadKeys } = useAiKeys(t, isOpen);
   const [activeTab, setActiveTab] = useState<AiTab>(initialTab);
+  const [sessions, setSessions] = useState<AgentSessionInfo[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string>("");
+  const [renamingId, setRenamingId] = useState<string>("");
+  const [renameValue, setRenameValue] = useState("");
+  const [activeRuns, setActiveRuns] = useState<
+    { run_id: string; label: string; step: string; elapsed_ms: number }[]
+  >([]);
+
+  const loadSessions = useCallback(
+    async (selectId?: string) => {
+      try {
+        const list = await invoke<AgentSessionInfo[]>("agent_sessions_list");
+        setSessions(list);
+        if (list.length === 0) {
+          const created = await invoke<AgentSessionDetail>(
+            "agent_session_create",
+            { name: null },
+          );
+          setSessions([
+            {
+              id: created.id,
+              name: created.name,
+              createdAt: created.createdAt,
+              updatedAt: created.updatedAt,
+              messageCount: 0,
+            },
+          ]);
+          setActiveSessionId(created.id);
+        } else if (selectId && list.some((s) => s.id === selectId)) {
+          setActiveSessionId(selectId);
+        } else if (!list.some((s) => s.id === activeSessionId)) {
+          setActiveSessionId(list[0].id);
+        }
+      } catch {
+        // Session store unavailable — chat still works without persistence.
+      }
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    },
+    [activeSessionId],
+  );
+
+  useEffect(() => {
+    if (isOpen) void loadSessions();
+  }, [isOpen, loadSessions]);
+
+  // Global registry of in-flight runs across all tabs, so several session
+  // agents can work in parallel with per-run Stop buttons.
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    const poll = () => {
+      void invoke<
+        { run_id: string; label: string; step: string; elapsed_ms: number }[]
+      >("agent_active_runs")
+        .then((runs) => {
+          if (!cancelled) setActiveRuns(runs);
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = setInterval(poll, 3000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isOpen]);
 
   const goToEndpoints = useCallback(() => {
     setActiveTab("endpoints");
   }, []);
+
+  const handleNewSession = useCallback(async () => {
+    try {
+      const created = await invoke<AgentSessionDetail>("agent_session_create", {
+        name: null,
+      });
+      await loadSessions(created.id);
+    } catch (e) {
+      showErrorToast(translateBackendError(t, e));
+    }
+  }, [loadSessions, t]);
+
+  const handleDeleteSession = useCallback(
+    async (id: string) => {
+      try {
+        await invoke("agent_session_delete", { id });
+        if (renamingId === id) setRenamingId("");
+        await loadSessions();
+      } catch (e) {
+        showErrorToast(translateBackendError(t, e));
+      }
+    },
+    [loadSessions, renamingId, t],
+  );
+
+  const handleRenameSession = useCallback(
+    async (id: string) => {
+      if (!renameValue.trim()) return;
+      try {
+        await invoke("agent_session_rename", { id, name: renameValue.trim() });
+        setRenamingId("");
+        await loadSessions(id);
+      } catch (e) {
+        showErrorToast(translateBackendError(t, e));
+      }
+    },
+    [loadSessions, renameValue, t],
+  );
+
+  const stopRun = useCallback(
+    async (runId: string) => {
+      try {
+        await invoke("agent_cancel_run", { runId });
+      } catch (e) {
+        showErrorToast(translateBackendError(t, e));
+      }
+    },
+    [t],
+  );
+
+  const activeSession = sessions.find((s) => s.id === activeSessionId);
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose} subPage={subPage}>
@@ -1172,7 +1478,122 @@ export function AiDialog({
             value="chat"
             className="mt-4 min-h-0 flex-1 flex-col gap-3 data-[state=active]:flex"
           >
-            <ChatPanel keys={keys} onNeedKeys={goToEndpoints} />
+            <div className="flex shrink-0 items-center gap-1 overflow-x-auto pb-1">
+              {sessions.map((s) => (
+                <div key={s.id} className="flex shrink-0 items-center">
+                  {renamingId === s.id ? (
+                    <div className="flex items-center gap-1">
+                      <Input
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") void handleRenameSession(s.id);
+                          if (e.key === "Escape") setRenamingId("");
+                        }}
+                        placeholder={t("agentChat.renamePlaceholder")}
+                        className="h-7 w-32 text-xs"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="size-7"
+                        onClick={() => void handleRenameSession(s.id)}
+                        aria-label={t("agentChat.renameChat")}
+                      >
+                        <LuCheck className="size-3" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setActiveSessionId(s.id)}
+                      title={s.name}
+                      className={cn(
+                        "max-w-32 truncate rounded-md px-2 py-1 text-xs transition-colors",
+                        s.id === activeSessionId
+                          ? "bg-accent text-foreground"
+                          : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                      )}
+                    >
+                      {s.name}
+                    </button>
+                  )}
+                </div>
+              ))}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-7 shrink-0"
+                onClick={() => void handleNewSession()}
+                title={t("agentChat.newChat")}
+                aria-label={t("agentChat.newChat")}
+              >
+                <LuPlus className="size-3.5" />
+              </Button>
+              {activeSession && (
+                <>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 shrink-0"
+                    onClick={() => {
+                      setRenamingId(activeSession.id);
+                      setRenameValue(activeSession.name);
+                    }}
+                    title={t("agentChat.renameChat")}
+                    aria-label={t("agentChat.renameChat")}
+                  >
+                    <LuPencil className="size-3" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                    onClick={() => void handleDeleteSession(activeSession.id)}
+                    title={t("agentChat.deleteChat")}
+                    aria-label={t("agentChat.deleteChat")}
+                  >
+                    <LuX className="size-3.5" />
+                  </Button>
+                </>
+              )}
+            </div>
+            {activeRuns.length > 0 && (
+              <div className="flex shrink-0 flex-wrap items-center gap-1">
+                {activeRuns.map((r) => (
+                  <button
+                    key={r.run_id}
+                    type="button"
+                    onClick={() => void stopRun(r.run_id)}
+                    title={`${r.label}: ${r.step}`}
+                    className="flex shrink-0 items-center gap-1.5 rounded-full bg-warning/10 px-2 py-1 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <span className="size-1.5 animate-pulse rounded-full bg-warning" />
+                    <span className="max-w-40 truncate">{r.label}</span>
+                    <LuSquare className="size-3" />
+                  </button>
+                ))}
+              </div>
+            )}
+            {sessions.map((s) => (
+              <div
+                key={s.id}
+                className={cn(
+                  "min-h-0 flex-1 flex-col gap-3",
+                  s.id === activeSessionId ? "flex" : "hidden",
+                )}
+              >
+                <SessionChatPanel
+                  sessionId={s.id}
+                  keys={keys}
+                  onNeedKeys={goToEndpoints}
+                />
+              </div>
+            ))}
           </AnimatedTabsContent>
 
           <AnimatedTabsContent value="endpoints" className="mt-4">

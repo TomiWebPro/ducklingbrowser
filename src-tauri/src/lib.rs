@@ -48,6 +48,7 @@ fn e2e_automation_profile_dir() -> Option<std::path::PathBuf> {
 }
 
 mod agent_engine;
+mod agent_sessions;
 mod ai_keys;
 mod ai_usage;
 mod api_client;
@@ -151,7 +152,12 @@ use subscription_manager::{
 };
 
 use agent_engine::{
-  agent_active_runs, agent_cancel_run, agent_chat, agent_chat_confirm, agent_chat_decline,
+  agent_active_runs, agent_cancel_run, agent_chat, agent_chat_confirm,
+  agent_chat_confirm_and_continue, agent_chat_decline,
+};
+use agent_sessions::{
+  agent_session_create, agent_session_delete, agent_session_get, agent_session_rename,
+  agent_session_set_config, agent_sessions_list,
 };
 use browser_tools::agent_tool_catalog;
 
@@ -2667,10 +2673,17 @@ pub fn run_with_builder(
       ai_usage_reset,
       agent_chat,
       agent_chat_confirm,
+      agent_chat_confirm_and_continue,
       agent_chat_decline,
       agent_cancel_run,
       agent_active_runs,
       agent_tool_catalog,
+      agent_sessions_list,
+      agent_session_get,
+      agent_session_create,
+      agent_session_rename,
+      agent_session_delete,
+      agent_session_set_config,
       subscriptions_list,
       subscription_entries,
       subscription_save,

@@ -5,6 +5,9 @@ use async_trait::async_trait;
 use std::collections::HashMap;
 
 /// Trait for VPN tunnel implementations
+// Newer clippy reports `double_must_use` on async_trait methods (the macro
+// adds its own `#[must_use]`); the trait itself carries none.
+#[allow(clippy::double_must_use)]
 #[async_trait]
 pub trait VpnTunnel: Send + Sync {
   /// Connect the VPN tunnel

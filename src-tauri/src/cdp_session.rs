@@ -1125,6 +1125,9 @@ fn validated_key(key: &str) -> Result<(&'static str, u32), CdpError> {
 }
 
 #[allow(dead_code)]
+// Newer clippy reports `double_must_use` on async_trait methods (the macro
+// adds its own `#[must_use]`); the trait itself carries none.
+#[allow(clippy::double_must_use)]
 #[async_trait::async_trait]
 pub trait CdpSessionTrait: Send {
   async fn resolve_ws_url(&mut self, profile: &BrowserProfile) -> Result<String, CdpError>;

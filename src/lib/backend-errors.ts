@@ -73,6 +73,7 @@ export type BackendErrorCode =
   | "AGENT_TOOL_UNKNOWN"
   | "AGENT_DELEGATE_NOT_FOUND"
   | "AGENT_CARD_NOT_FOUND"
+  | "AGENT_SESSION_NOT_FOUND"
   | "AGENT_LLM_ERROR"
   | "INTERNAL_ERROR";
 
@@ -281,6 +282,8 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.agentDelegateNotFound");
     case "AGENT_CARD_NOT_FOUND":
       return t("backendErrors.agentCardNotFound");
+    case "AGENT_SESSION_NOT_FOUND":
+      return t("backendErrors.agentSessionNotFound");
     case "AGENT_LLM_ERROR":
       return t("backendErrors.agentLlmError", {
         detail: parsed.params?.detail ?? "",

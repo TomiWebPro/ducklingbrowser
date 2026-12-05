@@ -38,6 +38,11 @@ pub struct AgentChatResult {
   /// Number of tool-calling iterations consumed.
   #[serde(default)]
   pub steps_used: u32,
+  /// Ephemeral run id registered in the active-runs registry while the loop
+  /// ran. The UI uses it to offer a per-tab Stop button, so several session
+  /// tabs can run agents in parallel.
+  #[serde(default)]
+  pub run_id: String,
 }
 
 /// Per-run guardrails for unattended browsing. All fields are advisory:
@@ -459,7 +464,10 @@ fn system_prompt() -> String {
      {}\n\n\
      PROTOCOL\n\
      - Call tools natively via function calling when available. Otherwise, when you want to inspect something (list profiles, read pages, take screenshots), emit a single JSON object on its own line: {{\"tool\": \"<name>\", \"args\": {{...}}}}. The result will be fed back to you.\n\
+     - To LINE UP MULTIPLE dependent or independent actions in one turn, emit {{\"tools\": [{{\"tool\": \"<name>\", \"args\": {{...}}}}, ...]}} instead of a single tool call. All entries run in order and every result is fed back together, so prefer this for multi-step jobs (navigate, then read, then click, then extract).\n\
      - Actions that change the browser state (navigate, click, type, run/stop profiles, evaluate JavaScript, update profiles) will NOT be executed immediately. They are recorded as change requests the user must confirm. You will receive the card id of each recorded action.\n\
+     - IMPORTANT: reads issued AFTER an unconfirmed write still see the OLD page, because the write has not run yet. Plan the full chain (e.g. navigate -> get_interactive_elements -> click_by_index -> extract_article) and keep proposing steps; the user confirms the whole plan at once with Confirm All or Confirm & Continue, and the results flow back into the next turn.\n\
+     - For search jobs (recent news, Iran headlines, Reddit threads): navigate to a search/news URL first, then extract_article or get_page_content, then summarize what you observed.\n\
      - When you have finished, emit: {{\"reply\": \"<your final answer to the user>\"}}. The reply should be concise and state exactly which changes are waiting for confirmation.\n\
      - Never invent tool results. Only report what you observe.\n\
      - Prefer get_interactive_elements + click_by_index/type_by_index over guessing CSS selectors.",
@@ -520,6 +528,31 @@ fn parse_model_json(content: &str) -> Option<serde_json::Value> {
   None
 }
 
+/// Extract one or more (tool, args) calls from model output. Supports the
+/// single-call shape `{"tool","args"}` and the batch shape
+/// `{"tools":[{"tool","args"},...]}` so the model can line up a multi-action
+/// plan in one turn.
+fn parse_model_tool_calls(json: &serde_json::Value) -> Vec<(String, serde_json::Value)> {
+  let mut out = Vec::new();
+  if let Some(arr) = json.get("tools").and_then(|v| v.as_array()) {
+    for entry in arr.iter().take(10) {
+      if let (Some(tool), Some(args)) = (
+        entry.get("tool").and_then(|v| v.as_str()),
+        entry.get("args").cloned(),
+      ) {
+        out.push((tool.to_string(), args));
+      }
+    }
+    return out;
+  }
+  if let (Some(tool), Some(args)) = (
+    json.get("tool").and_then(|v| v.as_str()),
+    json.get("args").cloned(),
+  ) {
+    out.push((tool.to_string(), args));
+  }
+  out
+}
 /// Extract the `content` array text from an MCP-style tool result.
 fn tool_result_text(result: &serde_json::Value) -> String {
   if let Some(content) = result.get("content").and_then(|v| v.as_array()) {
@@ -651,6 +684,7 @@ pub async fn agent_chat_inner_with_run(
 
   let run_id = run_id.unwrap_or_else(|| format!("chat-{}", Uuid::new_v4()));
   let cancel = register_agent_run(&run_id, message.chars().take(80).collect());
+  let run_id_for_result = run_id.clone();
   let done = |reply: String, cards: Vec<ChangeCard>, usage: Option<ChatUsage>, steps: u32| {
     finish_agent_run(&run_id);
     if let Some(u) = &usage {
@@ -661,6 +695,7 @@ pub async fn agent_chat_inner_with_run(
       cards,
       usage,
       steps_used: steps,
+      run_id: run_id_for_result.clone(),
     })
   };
 
@@ -740,16 +775,24 @@ pub async fn agent_chat_inner_with_run(
       return done(raw, cards, usage, steps_used);
     };
 
-    if let (Some(tool), Some(args)) = (
-      json.get("tool").and_then(|v| v.as_str()),
-      json.get("args").cloned(),
-    ) {
-      update_run_step(&run_id, format!("tool {tool} (step {steps_used})"));
-      let (text, card) = run_tool_call_with_mode(tool, &args, auto_approve).await?;
-      if let Some(card) = card {
-        cards.push(card);
+    let calls = parse_model_tool_calls(&json);
+    if !calls.is_empty() {
+      let mut feedback = Vec::new();
+      for (tool, args) in &calls {
+        update_run_step(&run_id, format!("tool {tool} (step {steps_used})"));
+        match run_tool_call_with_mode(tool, args, auto_approve).await {
+          Ok((text, card)) => {
+            if let Some(card) = card {
+              cards.push(card);
+            }
+            feedback.push(format!("Tool {tool} result: {}", redact_secrets(&text)));
+          }
+          Err(err) => {
+            feedback.push(format!("Tool {tool} failed: {err}"));
+          }
+        }
       }
-      messages.push(ChatMessage::text("user", redact_secrets(&text)));
+      messages.push(ChatMessage::text("user", feedback.join("\n")));
       continue;
     }
 
@@ -761,7 +804,7 @@ pub async fn agent_chat_inner_with_run(
     messages.push(ChatMessage::text(
       "user",
       format!(
-        "Your previous response was not a valid tool call or final reply: {raw}\nEmit {{\"tool\": ...}} or {{\"reply\": ...}}."
+        "Your previous response was not a valid tool call or final reply: {raw}\nEmit {{\"tool\": ...}}, {{\"tools\": [...]}} or {{\"reply\": ...}}."
       ),
     ));
   }
@@ -818,6 +861,7 @@ pub(crate) async fn delegate_to_agent(
       cards: Vec::new(),
       usage: None,
       steps_used: 0,
+      run_id: String::new(),
     });
   }
 
@@ -828,6 +872,7 @@ pub(crate) async fn delegate_to_agent(
         cards: Vec::new(),
         usage: None,
         steps_used: 0,
+        run_id: String::new(),
       });
     }
   }
@@ -837,21 +882,14 @@ pub(crate) async fn delegate_to_agent(
     cards: Vec::new(),
     usage: None,
     steps_used: 0,
+    run_id: String::new(),
   })
 }
 
-#[tauri::command]
-pub async fn agent_chat(
-  key_id: Option<String>,
-  model: Option<String>,
-  message: String,
-  use_agent: Option<String>,
-  auto_approve: Option<bool>,
-  profile_id: Option<String>,
-) -> Result<AgentChatResult, String> {
-  // Per-profile full automation: an explicit flag always wins; otherwise
-  // inherit the target profile's `agent_auto_approve` (default off).
-  let resolved_approve = match auto_approve {
+/// Resolve the effective auto-approve flag: an explicit value always wins,
+/// otherwise inherit the target profile's setting (default off).
+fn resolve_auto_approve(auto_approve: Option<bool>, profile_id: &Option<String>) -> bool {
+  match auto_approve {
     Some(v) => v,
     None => profile_id
       .as_deref()
@@ -864,8 +902,126 @@ pub async fn agent_chat(
           .map(|p| p.agent_auto_approve)
       })
       .unwrap_or(false),
+  }
+}
+
+#[tauri::command]
+pub async fn agent_chat(
+  key_id: Option<String>,
+  model: Option<String>,
+  message: String,
+  use_agent: Option<String>,
+  auto_approve: Option<bool>,
+  profile_id: Option<String>,
+  session_id: Option<String>,
+) -> Result<AgentChatResult, String> {
+  let resolved_approve = resolve_auto_approve(auto_approve, &profile_id);
+  let result = agent_chat_inner_with_run(
+    key_id,
+    model,
+    message.clone(),
+    use_agent,
+    None,
+    resolved_approve,
+  )
+  .await?;
+  if let Some(sid) = session_id {
+    let store = crate::agent_sessions::AgentSessionStore::instance();
+    // History persistence is best-effort: a session deleted mid-run must not
+    // fail the chat itself.
+    let _ = store.append_message(&sid, "user", message);
+    let _ = store.append_message(&sid, "assistant", result.reply.clone());
+  }
+  Ok(result)
+}
+
+/// Approve `card_ids` and immediately continue the agent loop with the
+/// execution results, so multi-step jobs (navigate -> search -> click ->
+/// summarize) finish in one approval instead of stalling after a single
+/// action. Returns the agent's next reply plus any follow-up cards.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn agent_chat_confirm_and_continue(
+  card_ids: Vec<String>,
+  session_id: Option<String>,
+  key_id: Option<String>,
+  model: Option<String>,
+  use_agent: Option<String>,
+  auto_approve: Option<bool>,
+  profile_id: Option<String>,
+  follow_up: Option<String>,
+) -> Result<AgentChatResult, String> {
+  let mut applied = Vec::new();
+  let mut errors = Vec::new();
+  let mut result_lines = Vec::new();
+  for id in &card_ids {
+    match dispatch_pending_card(id).await {
+      Ok(entry) => {
+        let tool = entry
+          .get("tool")
+          .and_then(|v| v.as_str())
+          .unwrap_or("action")
+          .to_string();
+        let text = entry
+          .get("result")
+          .and_then(|v| v.as_str())
+          .unwrap_or("")
+          .to_string();
+        result_lines.push(format!("Approved {tool} ({id}) executed. Result: {text}"));
+        applied.push(entry);
+      }
+      Err(error) => {
+        result_lines.push(format!("Approved action ({id}) failed: {error}"));
+        errors.push(error);
+      }
+    }
+  }
+  if applied.is_empty() && errors.len() == 1 {
+    let only = errors[0]
+      .get("error")
+      .and_then(|v| v.as_str())
+      .unwrap_or("");
+    if only.contains("AGENT_CARD_NOT_FOUND") {
+      return Err(only.to_string());
+    }
+  }
+  let summary = if result_lines.is_empty() {
+    "No pending actions were executed.".to_string()
+  } else {
+    result_lines.join("\n")
   };
-  agent_chat_inner_with_run(key_id, model, message, use_agent, None, resolved_approve).await
+  if let Some(sid) = session_id.as_deref() {
+    let store = crate::agent_sessions::AgentSessionStore::instance();
+    let _ = store.append_message(
+      sid,
+      "assistant",
+      format!("Executed {} approved action(s).\n{summary}", applied.len()),
+    );
+  }
+  let continuation = match follow_up.map(|s| s.trim().to_string()) {
+    Some(s) if !s.is_empty() => format!("{s}\n\nApproved action results:\n{summary}"),
+    _ => format!(
+      "Approved actions executed:\n{summary}\n\nContinue the task with the next steps, or reply with the final summary."
+    ),
+  };
+  let resolved_approve = resolve_auto_approve(auto_approve, &profile_id);
+  let mut result = agent_chat_inner_with_run(
+    key_id,
+    model,
+    continuation.clone(),
+    use_agent,
+    None,
+    resolved_approve,
+  )
+  .await?;
+  if let Some(sid) = session_id {
+    let store = crate::agent_sessions::AgentSessionStore::instance();
+    let _ = store.append_message(&sid, "user", continuation);
+    let _ = store.append_message(&sid, "assistant", result.reply.clone());
+  }
+  // Surface how many approved actions ran alongside the next turn.
+  result.steps_used = result.steps_used.saturating_add(applied.len() as u32);
+  Ok(result)
 }
 
 /// Flag an in-flight chat or scheduled agent run for cancellation. Returns
@@ -1394,6 +1550,24 @@ pub fn agent_chat_decline(card_ids: Vec<String>) -> Result<serde_json::Value, St
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn parse_model_tool_calls_handles_single_and_batch() {
+    let single = serde_json::json!({"tool": "navigate", "args": {"url": "https://x"}});
+    let calls = parse_model_tool_calls(&single);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "navigate");
+    let batch = serde_json::json!({"tools": [
+      {"tool": "navigate", "args": {"url": "https://x"}},
+      {"tool": "get_page_content", "args": {"profile_id": "p1"}},
+      {"nope": true},
+    ]});
+    let calls = parse_model_tool_calls(&batch);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].0, "get_page_content");
+    let empty = serde_json::json!({"reply": "done"});
+    assert!(parse_model_tool_calls(&empty).is_empty());
+  }
 
   #[test]
   fn parse_model_json_handles_plain_json_and_fenced_blocks() {

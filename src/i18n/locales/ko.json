@@ -1916,7 +1916,8 @@
     "agentLlmError": "에이전트 요청 실패: {{detail}}",
     "subscriptionInvalid": "잘못된 구독: {{detail}}",
     "subscriptionNotFound": "구독을 찾을 수 없습니다",
-    "agentDownloadsDisabled": "이 프로필에서는 에이전트 다운로드가 비활성화되어 있습니다"
+    "agentDownloadsDisabled": "이 프로필에서는 에이전트 다운로드가 비활성화되어 있습니다",
+    "agentSessionNotFound": "Chat session not found"
   },
   "rail": {
     "profiles": "프로필",
@@ -2230,7 +2231,16 @@
     "stopAllDone": "Stop requested for all running agent jobs",
     "profilePlaceholder": "Profile (optional)",
     "noProfile": "No profile",
-    "fullAutomationProfileHint": "Full automation for the selected profile. Saved to the profile immediately."
+    "fullAutomationProfileHint": "Full automation for the selected profile. Saved to the profile immediately.",
+    "newChat": "New chat",
+    "renameChat": "Rename chat",
+    "deleteChat": "Delete chat",
+    "confirmAll": "Confirm all",
+    "confirmAndContinue": "Confirm & continue",
+    "confirmAndContinueHint": "Approve all pending actions and let the agent continue with the results",
+    "cancelRun": "Stop",
+    "executedOk": "Executed {{count}} approved action(s)",
+    "renamePlaceholder": "Chat name"
   },
   "changeCard": {
     "sectionTitle": "제안된 변경",

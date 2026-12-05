@@ -311,10 +311,23 @@ export const commandCoverage = {
     commands: [
       "agent_chat",
       "agent_chat_confirm",
+      "agent_chat_confirm_and_continue",
       "agent_chat_decline",
       "agent_cancel_run",
       "agent_active_runs",
       "agent_tool_catalog",
+    ],
+  },
+  aiSessions: {
+    suite: "ai",
+    level: "integration",
+    commands: [
+      "agent_sessions_list",
+      "agent_session_get",
+      "agent_session_create",
+      "agent_session_rename",
+      "agent_session_delete",
+      "agent_session_set_config",
     ],
   },
   subscriptions: {

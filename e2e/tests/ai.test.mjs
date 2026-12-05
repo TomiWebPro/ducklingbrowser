@@ -190,6 +190,62 @@ test("agent chat requires a configured key and handles cards", async () => {
   });
 });
 
+test("agent sessions persist tabs the user can return to", async () => {
+  await withApp("ai-agent-sessions", async (app) => {
+    const created = await app.invoke("agent_session_create", {
+      name: "Iran news",
+    });
+    assert.ok(created.id, "create should assign an id");
+    assert.equal(created.name, "Iran news");
+
+    const listed = await app.invoke("agent_sessions_list");
+    assert.ok(listed.some((s) => s.id === created.id));
+
+    const loaded = await app.invoke("agent_session_get", { id: created.id });
+    assert.deepEqual(loaded.messages, []);
+
+    const configured = await app.invoke("agent_session_set_config", {
+      id: created.id,
+      keyId: null,
+      useAgent: null,
+      profileId: null,
+      autoApprove: true,
+    });
+    assert.equal(configured.autoApprove, true);
+
+    const renamed = await app.invoke("agent_session_rename", {
+      id: created.id,
+      name: "Renamed",
+    });
+    assert.equal(renamed.name, "Renamed");
+
+    await app.invokeError("agent_session_rename", {
+      id: created.id,
+      name: "   ",
+    });
+    await app.invokeError("agent_session_get", { id: "missing-session" });
+    await app.invokeError("agent_session_delete", { id: "missing-session" });
+
+    await app.invoke("agent_session_delete", { id: created.id });
+    const after = await app.invoke("agent_sessions_list");
+    assert.ok(!after.some((s) => s.id === created.id));
+  });
+});
+
+test("agent confirm-and-continue rejects unknown cards without running", async () => {
+  await withApp("ai-agent-continue", async (app) => {
+    await app.invokeError("agent_chat_confirm_and_continue", {
+      cardIds: ["missing-card"],
+      sessionId: null,
+      keyId: null,
+      model: null,
+      useAgent: null,
+      autoApprove: null,
+      profileId: null,
+      followUp: null,
+    });
+  });
+});
 test("agent run controls report active runs and cancel unknown ids", async () => {
   await withApp("ai-agent-runs", async (app) => {
     const active = await app.invoke("agent_active_runs");

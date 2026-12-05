@@ -1916,7 +1916,8 @@
     "agentLlmError": "Yêu cầu của tác nhân thất bại: {{detail}}",
     "subscriptionInvalid": "Gói đăng ký không hợp lệ: {{detail}}",
     "subscriptionNotFound": "Không tìm thấy gói đăng ký",
-    "agentDownloadsDisabled": "Tải xuống của tác nhân đã bị tắt cho profile này"
+    "agentDownloadsDisabled": "Tải xuống của tác nhân đã bị tắt cho profile này",
+    "agentSessionNotFound": "Chat session not found"
   },
   "rail": {
     "profiles": "Profile",
@@ -2230,7 +2231,16 @@
     "stopAllDone": "Stop requested for all running agent jobs",
     "profilePlaceholder": "Profile (optional)",
     "noProfile": "No profile",
-    "fullAutomationProfileHint": "Full automation for the selected profile. Saved to the profile immediately."
+    "fullAutomationProfileHint": "Full automation for the selected profile. Saved to the profile immediately.",
+    "newChat": "New chat",
+    "renameChat": "Rename chat",
+    "deleteChat": "Delete chat",
+    "confirmAll": "Confirm all",
+    "confirmAndContinue": "Confirm & continue",
+    "confirmAndContinueHint": "Approve all pending actions and let the agent continue with the results",
+    "cancelRun": "Stop",
+    "executedOk": "Executed {{count}} approved action(s)",
+    "renamePlaceholder": "Chat name"
   },
   "changeCard": {
     "sectionTitle": "Các thay đổi được đề xuất",

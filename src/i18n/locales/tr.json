@@ -1916,7 +1916,8 @@
     "agentLlmError": "Ajan isteği başarısız: {{detail}}",
     "subscriptionInvalid": "Geçersiz abonelik: {{detail}}",
     "subscriptionNotFound": "Abonelik bulunamadı",
-    "agentDownloadsDisabled": "Bu profil için ajan indirmeleri devre dışı"
+    "agentDownloadsDisabled": "Bu profil için ajan indirmeleri devre dışı",
+    "agentSessionNotFound": "Chat session not found"
   },
   "rail": {
     "profiles": "Profiller",
@@ -2230,7 +2231,16 @@
     "stopAllDone": "Stop requested for all running agent jobs",
     "profilePlaceholder": "Profile (optional)",
     "noProfile": "No profile",
-    "fullAutomationProfileHint": "Full automation for the selected profile. Saved to the profile immediately."
+    "fullAutomationProfileHint": "Full automation for the selected profile. Saved to the profile immediately.",
+    "newChat": "New chat",
+    "renameChat": "Rename chat",
+    "deleteChat": "Delete chat",
+    "confirmAll": "Confirm all",
+    "confirmAndContinue": "Confirm & continue",
+    "confirmAndContinueHint": "Approve all pending actions and let the agent continue with the results",
+    "cancelRun": "Stop",
+    "executedOk": "Executed {{count}} approved action(s)",
+    "renamePlaceholder": "Chat name"
   },
   "changeCard": {
     "sectionTitle": "Önerilen değişiklikler",
