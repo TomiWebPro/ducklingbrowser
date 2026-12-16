@@ -1917,7 +1917,20 @@
     "subscriptionInvalid": "Недействительная подписка: {{detail}}",
     "subscriptionNotFound": "Подписка не найдена",
     "agentDownloadsDisabled": "Загрузки агента отключены для этого профиля",
-    "agentSessionNotFound": "Chat session not found"
+    "agentSessionNotFound": "Chat session not found",
+    "launchConcurrencyLimit": "Достигнут лимит одновременных запусков браузера. Дождитесь завершения запуска и повторите попытку.",
+    "poolEmptyName": "Имя пула прокси не может быть пустым",
+    "poolDuplicateName": "Пул прокси с таким именем уже существует",
+    "poolNoMembers": "Пул прокси должен содержать хотя бы один прокси",
+    "poolInvalidProxy": "Прокси \"{{id}}\" нельзя добавить в пул",
+    "poolNotFound": "Пул прокси не найден",
+    "poolSingleMember": "В пуле прокси только один участник — ротация невозможна",
+    "profileNotInPool": "Этот профиль не назначен ни одному пулу прокси",
+    "llmNoKey": "API-ключ ИИ не настроен",
+    "llmUnknownProvider": "Неизвестный провайдер ИИ: {{provider}}",
+    "llmEmptyMessages": "Список сообщений не может быть пустым",
+    "llmRequestFailed": "Ошибка запроса LLM: {{detail}}",
+    "llmRetryExhausted": "Ошибка запроса LLM после повторных попыток: {{detail}}"
   },
   "rail": {
     "profiles": "Профили",

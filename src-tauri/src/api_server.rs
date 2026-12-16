@@ -769,7 +769,7 @@ impl ApiServer {
       // their automation is actually calling, what the response status was,
       // and how long it took. Never logs request bodies or auth headers.
       .layer(middleware::from_fn(request_logging_middleware))
-      .layer(CorsLayer::permissive())
+      .layer(local_cors_layer())
       .with_state(state);
 
     // Start server task
@@ -803,6 +803,45 @@ impl ApiServer {
 }
 
 // Terms and Conditions check middleware
+fn is_allowed_local_origin(origin: &axum::http::HeaderValue) -> bool {
+  let Ok(s) = origin.to_str() else {
+    return false;
+  };
+  let s = s.trim_end_matches('/');
+  if matches!(
+    s,
+    "tauri://localhost" | "https://tauri.localhost" | "http://tauri.localhost"
+  ) {
+    return true;
+  }
+  let Some(rest) = s
+    .strip_prefix("http://localhost")
+    .or_else(|| s.strip_prefix("http://127.0.0.1"))
+    .or_else(|| s.strip_prefix("http://[::1]"))
+  else {
+    return false;
+  };
+  rest.is_empty()
+    || rest
+      .strip_prefix(':')
+      .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn local_cors_layer() -> CorsLayer {
+  CorsLayer::new()
+    .allow_origin(tower_http::cors::AllowOrigin::predicate(
+      |origin, _parts| is_allowed_local_origin(origin),
+    ))
+    .allow_methods([
+      Method::GET,
+      Method::POST,
+      Method::PUT,
+      Method::DELETE,
+      Method::OPTIONS,
+    ])
+    .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
+}
+
 async fn terms_check_middleware(
   request: axum::extract::Request,
   next: Next,

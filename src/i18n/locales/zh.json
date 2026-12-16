@@ -1917,7 +1917,20 @@
     "subscriptionInvalid": "订阅无效：{{detail}}",
     "subscriptionNotFound": "未找到订阅",
     "agentDownloadsDisabled": "此配置文件已禁用智能体下载",
-    "agentSessionNotFound": "Chat session not found"
+    "agentSessionNotFound": "Chat session not found",
+    "launchConcurrencyLimit": "已达到同时启动浏览器的最大数量，请等待其中一个完成后再试。",
+    "poolEmptyName": "代理池名称不能为空",
+    "poolDuplicateName": "已存在同名代理池",
+    "poolNoMembers": "代理池必须至少包含一个代理",
+    "poolInvalidProxy": "无法将代理“{{id}}”添加到代理池",
+    "poolNotFound": "未找到代理池",
+    "poolSingleMember": "代理池只有一个成员，无法轮换",
+    "profileNotInPool": "此配置文件未分配到任何代理池",
+    "llmNoKey": "未配置 AI 密钥",
+    "llmUnknownProvider": "未知的 AI 提供商: {{provider}}",
+    "llmEmptyMessages": "消息不能为空",
+    "llmRequestFailed": "LLM 请求失败: {{detail}}",
+    "llmRetryExhausted": "LLM 请求在重试后仍然失败: {{detail}}"
   },
   "rail": {
     "profiles": "配置文件",

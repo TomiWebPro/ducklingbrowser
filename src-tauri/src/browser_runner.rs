@@ -119,22 +119,16 @@ impl BrowserRunner {
 
     log::info!("Firing launch hook GET {url_label}");
 
-    tokio::spawn(async move {
-      let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(5))
-        .build()
-      {
-        Ok(c) => c,
-        Err(e) => {
-          log::warn!(
-            "Launch hook client build failed: {}",
-            crate::log_redaction::text(&e.to_string())
-          );
-          return;
-        }
-      };
+    static LAUNCH_HOOK_CLIENT: std::sync::LazyLock<reqwest::Client> =
+      std::sync::LazyLock::new(|| {
+        reqwest::Client::builder()
+          .timeout(Duration::from_secs(5))
+          .build()
+          .unwrap_or_else(|_| reqwest::Client::new())
+      });
 
-      match client.get(&url).send().await {
+    tokio::spawn(async move {
+      match LAUNCH_HOOK_CLIENT.get(&url).send().await {
         Ok(resp) => {
           log::info!("Launch hook {url_label} returned status {}", resp.status());
         }

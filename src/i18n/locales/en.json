@@ -1917,7 +1917,20 @@
     "subscriptionInvalid": "Invalid subscription: {{detail}}",
     "subscriptionNotFound": "Subscription not found",
     "agentDownloadsDisabled": "Agent downloads are disabled for this profile",
-    "agentSessionNotFound": "Chat session not found"
+    "agentSessionNotFound": "Chat session not found",
+    "launchConcurrencyLimit": "Maximum concurrent browser launches reached. Wait for a launch to finish and try again.",
+    "poolEmptyName": "Proxy pool name cannot be empty",
+    "poolDuplicateName": "A proxy pool with this name already exists",
+    "poolNoMembers": "A proxy pool must contain at least one proxy",
+    "poolInvalidProxy": "Proxy \"{{id}}\" cannot be added to a pool",
+    "poolNotFound": "Proxy pool not found",
+    "poolSingleMember": "Proxy pool has only one member and cannot rotate",
+    "profileNotInPool": "This profile is not assigned to any proxy pool",
+    "llmNoKey": "No AI key is configured",
+    "llmUnknownProvider": "Unknown AI provider: {{provider}}",
+    "llmEmptyMessages": "Messages cannot be empty",
+    "llmRequestFailed": "LLM request failed: {{detail}}",
+    "llmRetryExhausted": "LLM request failed after retries: {{detail}}"
   },
   "rail": {
     "profiles": "Profiles",

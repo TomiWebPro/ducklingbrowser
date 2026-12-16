@@ -700,23 +700,23 @@ export default function Home() {
   // Handle profile errors from useProfileEvents hook
   useEffect(() => {
     if (profilesError) {
-      showErrorToast(profilesError);
+      showErrorToast(translateBackendError(t, profilesError));
     }
-  }, [profilesError]);
+  }, [profilesError, t]);
 
   // Handle group errors from useGroupEvents hook
   useEffect(() => {
     if (groupsError) {
-      showErrorToast(groupsError);
+      showErrorToast(translateBackendError(t, groupsError));
     }
-  }, [groupsError]);
+  }, [groupsError, t]);
 
   // Handle proxy errors from useProxyEvents hook
   useEffect(() => {
     if (proxiesError) {
-      showErrorToast(proxiesError);
+      showErrorToast(translateBackendError(t, proxiesError));
     }
-  }, [proxiesError]);
+  }, [proxiesError, t]);
 
   const checkAllPermissions = useCallback(() => {
     try {

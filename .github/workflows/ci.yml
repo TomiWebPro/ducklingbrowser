@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend-and-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Check i18n keys across all locales
+        run: pnpm check:i18n
+      - name: Lint and typecheck JS/TS
+        run: pnpm lint:js
+      - name: Run E2E coverage parity tests
+        run: node --test e2e/tests/coverage.test.mjs
+      - name: Run duckling-sync unit tests
+        run: pnpm --dir duckling-sync test
+
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Check formatting
+        run: cd src-tauri && cargo fmt --all -- --check
+      - name: Clippy
+        run: cd src-tauri && cargo clippy --all-targets --all-features -- -D warnings -D clippy::all
+      - name: Unit tests
+        run: cd src-tauri && cargo test --lib --test duckling_proxy_integration --test vpn_integration

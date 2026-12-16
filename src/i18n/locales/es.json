@@ -1917,7 +1917,20 @@
     "subscriptionInvalid": "Suscripción no válida: {{detail}}",
     "subscriptionNotFound": "Suscripción no encontrada",
     "agentDownloadsDisabled": "Las descargas del agente están desactivadas para este perfil",
-    "agentSessionNotFound": "Chat session not found"
+    "agentSessionNotFound": "Chat session not found",
+    "launchConcurrencyLimit": "Se alcanzó el máximo de lanzamientos simultáneos del navegador. Espera a que termine uno e inténtalo de nuevo.",
+    "poolEmptyName": "El nombre del grupo de proxies no puede estar vacío",
+    "poolDuplicateName": "Ya existe un grupo de proxies con este nombre",
+    "poolNoMembers": "Un grupo de proxies debe contener al menos un proxy",
+    "poolInvalidProxy": "No se puede añadir el proxy \"{{id}}\" a un grupo",
+    "poolNotFound": "Grupo de proxies no encontrado",
+    "poolSingleMember": "El grupo de proxies solo tiene un miembro y no puede rotar",
+    "profileNotInPool": "Este perfil no está asignado a ningún grupo de proxies",
+    "llmNoKey": "No hay ninguna clave de IA configurada",
+    "llmUnknownProvider": "Proveedor de IA desconocido: {{provider}}",
+    "llmEmptyMessages": "Los mensajes no pueden estar vacíos",
+    "llmRequestFailed": "La solicitud de LLM falló: {{detail}}",
+    "llmRetryExhausted": "La solicitud de LLM falló tras los reintentos: {{detail}}"
   },
   "rail": {
     "profiles": "Perfiles",

@@ -1917,7 +1917,20 @@
     "subscriptionInvalid": "Gói đăng ký không hợp lệ: {{detail}}",
     "subscriptionNotFound": "Không tìm thấy gói đăng ký",
     "agentDownloadsDisabled": "Tải xuống của tác nhân đã bị tắt cho profile này",
-    "agentSessionNotFound": "Chat session not found"
+    "agentSessionNotFound": "Chat session not found",
+    "launchConcurrencyLimit": "Đã đạt giới hạn khởi chạy trình duyệt đồng thời. Vui lòng đợi một tiến trình hoàn tất rồi thử lại.",
+    "poolEmptyName": "Tên nhóm proxy không được để trống",
+    "poolDuplicateName": "Đã tồn tại nhóm proxy với tên này",
+    "poolNoMembers": "Nhóm proxy phải có ít nhất một proxy",
+    "poolInvalidProxy": "Không thể thêm proxy \"{{id}}\" vào nhóm",
+    "poolNotFound": "Không tìm thấy nhóm proxy",
+    "poolSingleMember": "Nhóm proxy chỉ có một thành viên nên không thể xoay vòng",
+    "profileNotInPool": "Hồ sơ này chưa được gán vào nhóm proxy nào",
+    "llmNoKey": "Chưa cấu hình khóa AI",
+    "llmUnknownProvider": "Nhà cung cấp AI không xác định: {{provider}}",
+    "llmEmptyMessages": "Tin nhắn không được để trống",
+    "llmRequestFailed": "Yêu cầu LLM thất bại: {{detail}}",
+    "llmRetryExhausted": "Yêu cầu LLM thất bại sau nhiều lần thử lại: {{detail}}"
   },
   "rail": {
     "profiles": "Profile",

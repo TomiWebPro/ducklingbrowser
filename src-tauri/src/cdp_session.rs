@@ -81,7 +81,7 @@ impl CdpPool {
     self.connections.lock().await.get(ws_url).cloned()
   }
 
-  /// Remove a specific stale connection (only if it is still the pooled one).
+  /// Evict a stale connection and prune its idle connect lock.
   async fn evict(&self, ws_url: &str, conn: &Arc<PooledConnection>) {
     let mut guard = self.connections.lock().await;
     if guard
@@ -91,6 +91,14 @@ impl CdpPool {
     {
       guard.remove(ws_url);
       conn.reader.abort();
+      drop(guard);
+      let mut locks = self.connect_locks.lock().await;
+      if locks
+        .get(ws_url)
+        .is_some_and(|lock| Arc::strong_count(lock) == 1)
+      {
+        locks.remove(ws_url);
+      }
     }
   }
 
@@ -105,26 +113,47 @@ impl CdpPool {
         .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
         .clone()
     };
-    let _permit = connect_lock.lock().await;
+    let permit = connect_lock.lock().await;
 
     if let Some(existing) = self.lookup(ws_url).await {
+      drop(permit);
+      self.prune_connect_lock(ws_url, &connect_lock).await;
       return Ok(existing);
     }
 
-    let conn = self.open_conn(ws_url).await?;
-    let mut guard = self.connections.lock().await;
-    let pooled = guard
-      .entry(ws_url.to_string())
-      .or_insert_with(|| conn.clone());
-    Ok(pooled.clone())
+    let res = self.open_conn(ws_url).await;
+    let out = match res {
+      Ok(conn) => {
+        let mut guard = self.connections.lock().await;
+        let pooled = guard
+          .entry(ws_url.to_string())
+          .or_insert_with(|| conn.clone());
+        Ok(pooled.clone())
+      }
+      Err(e) => Err(e),
+    };
+    drop(permit);
+    self.prune_connect_lock(ws_url, &connect_lock).await;
+    out
+  }
+
+  async fn prune_connect_lock(&self, ws_url: &str, connect_lock: &Arc<tokio::sync::Mutex<()>>) {
+    let mut locks = self.connect_locks.lock().await;
+    if locks
+      .get(ws_url)
+      .is_some_and(|entry| Arc::ptr_eq(entry, connect_lock) && Arc::strong_count(entry) == 2)
+    {
+      locks.remove(ws_url);
+    }
   }
 
   /// Actually dial one CDP WebSocket and spawn its reader loop.
   async fn open_conn(&self, ws_url: &str) -> Result<Arc<PooledConnection>, CdpError> {
     use tokio_tungstenite::connect_async;
 
-    let (ws_stream, _) = connect_async(ws_url)
+    let (ws_stream, _) = tokio::time::timeout(Duration::from_secs(10), connect_async(ws_url))
       .await
+      .map_err(|_| CdpError::new(-32000, "Timed out connecting to CDP WebSocket"))?
       .map_err(|e| CdpError::new(-32000, format!("Failed to connect to CDP WebSocket: {e}")))?;
 
     let (writer, command_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -1239,6 +1268,68 @@ impl CdpSessionTrait for CdpSession {
   }
 }
 
+pub(crate) fn js_click_selector(selector: &str) -> String {
+  let sel = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".to_string());
+  format!(
+    r#"(() => {{
+      const s = {sel};
+      const el = document.querySelector(s);
+      if (!el) throw new Error('Element not found: ' + s);
+      el.scrollIntoView({{block: 'center'}});
+      el.click();
+      return true;
+    }})()"#
+  )
+}
+
+pub(crate) fn js_focus_selector(selector: &str, clear_first: bool) -> String {
+  let sel = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".to_string());
+  if clear_first {
+    format!(
+      r#"(() => {{
+        const s = {sel};
+        const el = document.querySelector(s);
+        if (!el) throw new Error('Element not found: ' + s);
+        el.scrollIntoView({{block: 'center'}});
+        el.focus();
+        el.value = '';
+        el.dispatchEvent(new Event('input', {{bubbles: true}}));
+        return true;
+      }})()"#
+    )
+  } else {
+    format!(
+      r#"(() => {{
+        const s = {sel};
+        const el = document.querySelector(s);
+        if (!el) throw new Error('Element not found: ' + s);
+        el.scrollIntoView({{block: 'center'}});
+        el.focus();
+        return true;
+      }})()"#
+    )
+  }
+}
+
+pub(crate) fn js_query_content(selector: Option<&str>, html: bool) -> String {
+  match (selector, html) {
+    (Some(sel), true) => {
+      let s = serde_json::to_string(sel).unwrap_or_else(|_| "\"\"".to_string());
+      format!(
+        "(() => {{ const el = document.querySelector({s}); return el ? el.outerHTML : null; }})()"
+      )
+    }
+    (Some(sel), false) => {
+      let s = serde_json::to_string(sel).unwrap_or_else(|_| "\"\"".to_string());
+      format!(
+        "(() => {{ const el = document.querySelector({s}); return el ? el.innerText : null; }})()"
+      )
+    }
+    (None, true) => "document.documentElement.outerHTML".to_string(),
+    (None, false) => "document.body.innerText".to_string(),
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -1387,5 +1478,16 @@ mod tests {
 
       let _ = server.await;
     });
+  }
+
+  #[test]
+  fn js_selector_helpers_escape_quotes_and_newlines() {
+    let tricky = "a[data-x='1']\n";
+    let click = js_click_selector(tricky);
+    assert!(click.contains(r#""a[data-x='1']\n""#));
+    let focus = js_focus_selector(tricky, true);
+    assert!(focus.contains(r#""a[data-x='1']\n""#));
+    let query = js_query_content(Some(tricky), false);
+    assert!(query.contains(r#""a[data-x='1']\n""#));
   }
 }

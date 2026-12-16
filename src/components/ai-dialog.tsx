@@ -356,7 +356,11 @@ function SessionChatPanel({
         ]);
       } else {
         const err = result.errors.find((e) => e.id === id);
-        showErrorToast(err?.error ?? t("changeCard.applyFailed"));
+        showErrorToast(
+          err?.error
+            ? translateBackendError(t, err.error)
+            : t("changeCard.applyFailed"),
+        );
       }
     } catch (e) {
       showErrorToast(translateBackendError(t, e));
@@ -404,7 +408,7 @@ function SessionChatPanel({
         ]);
       }
       for (const err of result.errors) {
-        showErrorToast(err.error);
+        showErrorToast(translateBackendError(t, err.error));
       }
     } catch (e) {
       showErrorToast(translateBackendError(t, e));

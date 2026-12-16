@@ -86,7 +86,7 @@ export function AccountPage({
       await refreshProfile();
       showSuccessToast(t("account.refreshed"));
     } catch (e) {
-      showErrorToast(String(e));
+      showErrorToast(translateBackendError(t, e));
     } finally {
       setIsRefreshing(false);
     }
@@ -103,7 +103,7 @@ export function AccountPage({
       await loadSelfHostedSettings();
       showSuccessToast(t("account.loggedOut"));
     } catch (e) {
-      showErrorToast(String(e));
+      showErrorToast(translateBackendError(t, e));
     } finally {
       setIsLoggingOut(false);
     }
@@ -114,9 +114,7 @@ export function AccountPage({
       const settings = await invoke<SyncSettings>("get_sync_settings");
       setServerUrl(settings.sync_server_url ?? "");
       setToken(settings.sync_token ?? "");
-      setConnectionStatus(
-        settings.sync_server_url && settings.sync_token ? "unknown" : "unknown",
-      );
+      setConnectionStatus("unknown");
     } catch (error) {
       console.error("Failed to load sync settings:", error);
     }

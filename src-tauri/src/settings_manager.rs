@@ -1,13 +1,64 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::fs::{self, create_dir_all};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
-use aes_gcm::{
-  aead::{Aead, KeyInit},
-  Aes256Gcm, Key, Nonce,
-};
-use argon2::{password_hash::SaltString, Argon2, PasswordHasher};
-use rand::RngExt;
+/// In-memory cache of decrypted local tokens keyed by full token file path.
+/// Avoids repeated disk reads and Argon2 derivations in hot paths such as
+/// `api_server::auth_middleware`, while keeping `set_test_data_dir` isolated.
+static TOKEN_CACHE: LazyLock<Mutex<HashMap<PathBuf, Option<String>>>> =
+  LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn cache_token(path: &Path, token: Option<String>) {
+  let mut cache = TOKEN_CACHE
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
+  cache.insert(path.to_path_buf(), token);
+}
+
+fn store_vault_token(
+  path: PathBuf,
+  header: &[u8; 5],
+  token: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+  crate::vault::write_encrypted(&path, header, token.as_bytes())
+    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+  cache_token(&path, Some(token.to_string()));
+  Ok(())
+}
+
+fn get_vault_token(
+  path: PathBuf,
+  header: &[u8; 5],
+) -> Result<Option<String>, Box<dyn std::error::Error>> {
+  {
+    let cache = TOKEN_CACHE
+      .lock()
+      .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(cached) = cache.get(&path) {
+      if cached.is_some() || !path.exists() {
+        return Ok(cached.clone());
+      }
+    }
+  }
+
+  let token = match crate::vault::read_encrypted(&path, header, 2) {
+    Ok(Some(plaintext)) => String::from_utf8(plaintext).ok(),
+    Ok(None) => None,
+    Err(e) => return Err(e.into()),
+  };
+  cache_token(&path, token.clone());
+  Ok(token)
+}
+
+fn remove_vault_token(path: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
+  if path.exists() {
+    std::fs::remove_file(&path)?;
+  }
+  cache_token(&path, None);
+  Ok(())
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct TableSortingSettings {
@@ -220,10 +271,6 @@ impl SettingsManager {
     Ok(())
   }
 
-  fn get_vault_password() -> String {
-    env!("DUCKLING_BROWSER_VAULT_PASSWORD").to_string()
-  }
-
   pub async fn generate_api_token(
     &self,
     app_handle: &tauri::AppHandle,
@@ -250,173 +297,25 @@ impl SettingsManager {
     _app_handle: &tauri::AppHandle,
     token: &str,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    // Store token in an encrypted file using Argon2 + AES-GCM
-    let token_file = self.get_settings_dir().join("api_token.dat");
-
-    // Create directory if it doesn't exist
-    if let Some(parent) = token_file.parent() {
-      std::fs::create_dir_all(parent)?;
-    }
-
-    let vault_password = Self::get_vault_password();
-
-    // Generate a random salt for Argon2
-    let salt_bytes: [u8; 16] = rand::rng().random();
-    let salt =
-      SaltString::encode_b64(&salt_bytes).map_err(|e| format!("Failed to encode salt: {e}"))?;
-
-    // Use Argon2 to derive a 32-byte key from the vault password
-    let argon2 = Argon2::default();
-    let password_hash = argon2
-      .hash_password(vault_password.as_bytes(), &salt)
-      .map_err(|e| format!("Argon2 key derivation failed: {e}"))?;
-    let hash_value = password_hash.hash.unwrap();
-    let hash_bytes = hash_value.as_bytes();
-
-    // Take first 32 bytes for AES-256 key
-    let key_bytes: [u8; 32] = hash_bytes[..32]
-      .try_into()
-      .map_err(|_| "Invalid key length")?;
-    let key = Key::<Aes256Gcm>::from(key_bytes);
-    let cipher = Aes256Gcm::new(&key);
-
-    // Generate a random nonce
-    let nonce_bytes: [u8; 12] = rand::rng().random();
-    let nonce = Nonce::from(nonce_bytes);
-
-    // Encrypt the token
-    let ciphertext = cipher
-      .encrypt(&nonce, token.as_bytes())
-      .map_err(|e| format!("Encryption failed: {e}"))?;
-
-    // Create file data with header, salt, nonce, and encrypted data
-    let mut file_data = Vec::new();
-    file_data.extend_from_slice(b"DBAPI"); // 5-byte header
-    file_data.push(2u8); // Version 2 (Argon2 + AES-GCM)
-
-    // Store salt length and salt
-    let salt_str = salt.as_str();
-    file_data.push(salt_str.len() as u8);
-    file_data.extend_from_slice(salt_str.as_bytes());
-
-    // Store nonce (12 bytes for AES-GCM)
-    file_data.extend_from_slice(&nonce);
-
-    // Store ciphertext length and ciphertext
-    file_data.extend_from_slice(&(ciphertext.len() as u32).to_le_bytes());
-    file_data.extend_from_slice(&ciphertext);
-
-    std::fs::write(&token_file, file_data)?;
-    crate::app_dirs::restrict_to_owner(std::path::Path::new(&token_file));
-    Ok(())
+    store_vault_token(
+      self.get_settings_dir().join("api_token.dat"),
+      b"DBAPI",
+      token,
+    )
   }
 
   pub async fn get_api_token(
     &self,
     _app_handle: &tauri::AppHandle,
   ) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    let token_file = self.get_settings_dir().join("api_token.dat");
-
-    if !token_file.exists() {
-      return Ok(None);
-    }
-
-    let file_data = std::fs::read(token_file)?;
-
-    // Validate header
-    if file_data.len() < 6 || &file_data[0..5] != b"DBAPI" {
-      return Ok(None);
-    }
-
-    let version = file_data[5];
-
-    // Only support Argon2 + AES-GCM (version 2)
-    if version != 2 {
-      return Ok(None);
-    }
-
-    // Argon2 + AES-GCM decryption
-    let mut offset = 6;
-
-    // Read salt
-    if offset >= file_data.len() {
-      return Ok(None);
-    }
-    let salt_len = file_data[offset] as usize;
-    offset += 1;
-
-    if offset + salt_len > file_data.len() {
-      return Ok(None);
-    }
-    let salt_bytes = &file_data[offset..offset + salt_len];
-    let salt_str = std::str::from_utf8(salt_bytes).map_err(|_| "Invalid salt encoding")?;
-    let salt = SaltString::from_b64(salt_str).map_err(|_| "Invalid salt format")?;
-    offset += salt_len;
-
-    // Read nonce (12 bytes)
-    if offset + 12 > file_data.len() {
-      return Ok(None);
-    }
-    let nonce_bytes: [u8; 12] = file_data[offset..offset + 12]
-      .try_into()
-      .map_err(|_| "Invalid nonce length")?;
-    let nonce = Nonce::from(nonce_bytes);
-    offset += 12;
-
-    // Read ciphertext
-    if offset + 4 > file_data.len() {
-      return Ok(None);
-    }
-    let ciphertext_len = u32::from_le_bytes([
-      file_data[offset],
-      file_data[offset + 1],
-      file_data[offset + 2],
-      file_data[offset + 3],
-    ]) as usize;
-    offset += 4;
-
-    if offset + ciphertext_len > file_data.len() {
-      return Ok(None);
-    }
-    let ciphertext = &file_data[offset..offset + ciphertext_len];
-
-    // Derive key using Argon2
-    let vault_password = Self::get_vault_password();
-    let argon2 = Argon2::default();
-    let password_hash = argon2
-      .hash_password(vault_password.as_bytes(), &salt)
-      .map_err(|e| format!("Argon2 key derivation failed: {e}"))?;
-    let hash_value = password_hash.hash.unwrap();
-    let hash_bytes = hash_value.as_bytes();
-
-    let key_bytes: [u8; 32] = hash_bytes[..32]
-      .try_into()
-      .map_err(|_| "Invalid key length")?;
-    let key = Key::<Aes256Gcm>::from(key_bytes);
-    let cipher = Aes256Gcm::new(&key);
-
-    // Decrypt the token
-    let plaintext = cipher
-      .decrypt(&nonce, ciphertext)
-      .map_err(|_| "Decryption failed")?;
-
-    match String::from_utf8(plaintext) {
-      Ok(token) => Ok(Some(token)),
-      Err(_) => Ok(None),
-    }
+    get_vault_token(self.get_settings_dir().join("api_token.dat"), b"DBAPI")
   }
 
   pub async fn remove_api_token(
     &self,
     _app_handle: &tauri::AppHandle,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    let token_file = self.get_settings_dir().join("api_token.dat");
-
-    if token_file.exists() {
-      std::fs::remove_file(token_file)?;
-    }
-
-    Ok(())
+    remove_vault_token(self.get_settings_dir().join("api_token.dat"))
   }
 
   pub async fn generate_mcp_token(
@@ -441,142 +340,25 @@ impl SettingsManager {
     _app_handle: &tauri::AppHandle,
     token: &str,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    let token_file = self.get_settings_dir().join("mcp_token.dat");
-
-    if let Some(parent) = token_file.parent() {
-      std::fs::create_dir_all(parent)?;
-    }
-
-    let vault_password = Self::get_vault_password();
-    let salt_bytes: [u8; 16] = rand::rng().random();
-    let salt =
-      SaltString::encode_b64(&salt_bytes).map_err(|e| format!("Failed to encode salt: {e}"))?;
-    let argon2 = Argon2::default();
-    let password_hash = argon2
-      .hash_password(vault_password.as_bytes(), &salt)
-      .map_err(|e| format!("Argon2 key derivation failed: {e}"))?;
-    let hash_value = password_hash.hash.unwrap();
-    let hash_bytes = hash_value.as_bytes();
-    let key_bytes: [u8; 32] = hash_bytes[..32]
-      .try_into()
-      .map_err(|_| "Invalid key length")?;
-    let key = Key::<Aes256Gcm>::from(key_bytes);
-    let cipher = Aes256Gcm::new(&key);
-    let nonce_bytes: [u8; 12] = rand::rng().random();
-    let nonce = Nonce::from(nonce_bytes);
-    let ciphertext = cipher
-      .encrypt(&nonce, token.as_bytes())
-      .map_err(|e| format!("Encryption failed: {e}"))?;
-
-    let mut file_data = Vec::new();
-    file_data.extend_from_slice(b"DBMCP"); // 5-byte header for MCP token
-    file_data.push(2u8); // Version 2 (Argon2 + AES-GCM)
-    let salt_str = salt.as_str();
-    file_data.push(salt_str.len() as u8);
-    file_data.extend_from_slice(salt_str.as_bytes());
-    file_data.extend_from_slice(&nonce);
-    file_data.extend_from_slice(&(ciphertext.len() as u32).to_le_bytes());
-    file_data.extend_from_slice(&ciphertext);
-
-    std::fs::write(&token_file, file_data)?;
-    crate::app_dirs::restrict_to_owner(std::path::Path::new(&token_file));
-    Ok(())
+    store_vault_token(
+      self.get_settings_dir().join("mcp_token.dat"),
+      b"DBMCP",
+      token,
+    )
   }
 
   pub async fn get_mcp_token(
     &self,
     _app_handle: &tauri::AppHandle,
   ) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    let token_file = self.get_settings_dir().join("mcp_token.dat");
-
-    if !token_file.exists() {
-      return Ok(None);
-    }
-
-    let file_data = std::fs::read(token_file)?;
-
-    if file_data.len() < 6 || &file_data[0..5] != b"DBMCP" {
-      return Ok(None);
-    }
-
-    let version = file_data[5];
-    if version != 2 {
-      return Ok(None);
-    }
-
-    let mut offset = 6;
-    if offset >= file_data.len() {
-      return Ok(None);
-    }
-    let salt_len = file_data[offset] as usize;
-    offset += 1;
-
-    if offset + salt_len > file_data.len() {
-      return Ok(None);
-    }
-    let salt_bytes = &file_data[offset..offset + salt_len];
-    let salt_str = std::str::from_utf8(salt_bytes).map_err(|_| "Invalid salt encoding")?;
-    let salt = SaltString::from_b64(salt_str).map_err(|_| "Invalid salt format")?;
-    offset += salt_len;
-
-    if offset + 12 > file_data.len() {
-      return Ok(None);
-    }
-    let nonce_bytes: [u8; 12] = file_data[offset..offset + 12]
-      .try_into()
-      .map_err(|_| "Invalid nonce length")?;
-    let nonce = Nonce::from(nonce_bytes);
-    offset += 12;
-
-    if offset + 4 > file_data.len() {
-      return Ok(None);
-    }
-    let ciphertext_len = u32::from_le_bytes([
-      file_data[offset],
-      file_data[offset + 1],
-      file_data[offset + 2],
-      file_data[offset + 3],
-    ]) as usize;
-    offset += 4;
-
-    if offset + ciphertext_len > file_data.len() {
-      return Ok(None);
-    }
-    let ciphertext = &file_data[offset..offset + ciphertext_len];
-
-    let vault_password = Self::get_vault_password();
-    let argon2 = Argon2::default();
-    let password_hash = argon2
-      .hash_password(vault_password.as_bytes(), &salt)
-      .map_err(|e| format!("Argon2 key derivation failed: {e}"))?;
-    let hash_value = password_hash.hash.unwrap();
-    let hash_bytes = hash_value.as_bytes();
-    let key_bytes: [u8; 32] = hash_bytes[..32]
-      .try_into()
-      .map_err(|_| "Invalid key length")?;
-    let key = Key::<Aes256Gcm>::from(key_bytes);
-    let cipher = Aes256Gcm::new(&key);
-    let plaintext = cipher
-      .decrypt(&nonce, ciphertext)
-      .map_err(|_| "Decryption failed")?;
-
-    match String::from_utf8(plaintext) {
-      Ok(token) => Ok(Some(token)),
-      Err(_) => Ok(None),
-    }
+    get_vault_token(self.get_settings_dir().join("mcp_token.dat"), b"DBMCP")
   }
 
   pub async fn remove_mcp_token(
     &self,
     _app_handle: &tauri::AppHandle,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    let token_file = self.get_settings_dir().join("mcp_token.dat");
-
-    if token_file.exists() {
-      std::fs::remove_file(token_file)?;
-    }
-
-    Ok(())
+    remove_vault_token(self.get_settings_dir().join("mcp_token.dat"))
   }
 
   pub async fn store_sync_token(
@@ -584,142 +366,25 @@ impl SettingsManager {
     _app_handle: &tauri::AppHandle,
     token: &str,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    let token_file = self.get_settings_dir().join("sync_token.dat");
-
-    if let Some(parent) = token_file.parent() {
-      std::fs::create_dir_all(parent)?;
-    }
-
-    let vault_password = Self::get_vault_password();
-    let salt_bytes: [u8; 16] = rand::rng().random();
-    let salt =
-      SaltString::encode_b64(&salt_bytes).map_err(|e| format!("Failed to encode salt: {e}"))?;
-    let argon2 = Argon2::default();
-    let password_hash = argon2
-      .hash_password(vault_password.as_bytes(), &salt)
-      .map_err(|e| format!("Argon2 key derivation failed: {e}"))?;
-    let hash_value = password_hash.hash.unwrap();
-    let hash_bytes = hash_value.as_bytes();
-    let key_bytes: [u8; 32] = hash_bytes[..32]
-      .try_into()
-      .map_err(|_| "Invalid key length")?;
-    let key = Key::<Aes256Gcm>::from(key_bytes);
-    let cipher = Aes256Gcm::new(&key);
-    let nonce_bytes: [u8; 12] = rand::rng().random();
-    let nonce = Nonce::from(nonce_bytes);
-    let ciphertext = cipher
-      .encrypt(&nonce, token.as_bytes())
-      .map_err(|e| format!("Encryption failed: {e}"))?;
-
-    let mut file_data = Vec::new();
-    file_data.extend_from_slice(b"DBSYN"); // 5-byte header for sync
-    file_data.push(2u8); // Version 2 (Argon2 + AES-GCM)
-    let salt_str = salt.as_str();
-    file_data.push(salt_str.len() as u8);
-    file_data.extend_from_slice(salt_str.as_bytes());
-    file_data.extend_from_slice(&nonce);
-    file_data.extend_from_slice(&(ciphertext.len() as u32).to_le_bytes());
-    file_data.extend_from_slice(&ciphertext);
-
-    std::fs::write(&token_file, file_data)?;
-    crate::app_dirs::restrict_to_owner(std::path::Path::new(&token_file));
-    Ok(())
+    store_vault_token(
+      self.get_settings_dir().join("sync_token.dat"),
+      b"DBSYN",
+      token,
+    )
   }
 
   pub async fn get_sync_token(
     &self,
     _app_handle: &tauri::AppHandle,
   ) -> Result<Option<String>, Box<dyn std::error::Error>> {
-    let token_file = self.get_settings_dir().join("sync_token.dat");
-
-    if !token_file.exists() {
-      return Ok(None);
-    }
-
-    let file_data = std::fs::read(token_file)?;
-
-    if file_data.len() < 6 || &file_data[0..5] != b"DBSYN" {
-      return Ok(None);
-    }
-
-    let version = file_data[5];
-    if version != 2 {
-      return Ok(None);
-    }
-
-    let mut offset = 6;
-    if offset >= file_data.len() {
-      return Ok(None);
-    }
-    let salt_len = file_data[offset] as usize;
-    offset += 1;
-
-    if offset + salt_len > file_data.len() {
-      return Ok(None);
-    }
-    let salt_bytes = &file_data[offset..offset + salt_len];
-    let salt_str = std::str::from_utf8(salt_bytes).map_err(|_| "Invalid salt encoding")?;
-    let salt = SaltString::from_b64(salt_str).map_err(|_| "Invalid salt format")?;
-    offset += salt_len;
-
-    if offset + 12 > file_data.len() {
-      return Ok(None);
-    }
-    let nonce_bytes: [u8; 12] = file_data[offset..offset + 12]
-      .try_into()
-      .map_err(|_| "Invalid nonce length")?;
-    let nonce = Nonce::from(nonce_bytes);
-    offset += 12;
-
-    if offset + 4 > file_data.len() {
-      return Ok(None);
-    }
-    let ciphertext_len = u32::from_le_bytes([
-      file_data[offset],
-      file_data[offset + 1],
-      file_data[offset + 2],
-      file_data[offset + 3],
-    ]) as usize;
-    offset += 4;
-
-    if offset + ciphertext_len > file_data.len() {
-      return Ok(None);
-    }
-    let ciphertext = &file_data[offset..offset + ciphertext_len];
-
-    let vault_password = Self::get_vault_password();
-    let argon2 = Argon2::default();
-    let password_hash = argon2
-      .hash_password(vault_password.as_bytes(), &salt)
-      .map_err(|e| format!("Argon2 key derivation failed: {e}"))?;
-    let hash_value = password_hash.hash.unwrap();
-    let hash_bytes = hash_value.as_bytes();
-    let key_bytes: [u8; 32] = hash_bytes[..32]
-      .try_into()
-      .map_err(|_| "Invalid key length")?;
-    let key = Key::<Aes256Gcm>::from(key_bytes);
-    let cipher = Aes256Gcm::new(&key);
-    let plaintext = cipher
-      .decrypt(&nonce, ciphertext)
-      .map_err(|_| "Decryption failed")?;
-
-    match String::from_utf8(plaintext) {
-      Ok(token) => Ok(Some(token)),
-      Err(_) => Ok(None),
-    }
+    get_vault_token(self.get_settings_dir().join("sync_token.dat"), b"DBSYN")
   }
 
   pub async fn remove_sync_token(
     &self,
     _app_handle: &tauri::AppHandle,
   ) -> Result<(), Box<dyn std::error::Error>> {
-    let token_file = self.get_settings_dir().join("sync_token.dat");
-
-    if token_file.exists() {
-      std::fs::remove_file(token_file)?;
-    }
-
-    Ok(())
+    remove_vault_token(self.get_settings_dir().join("sync_token.dat"))
   }
 
   pub fn get_sync_settings(&self) -> Result<SyncSettings, Box<dyn std::error::Error>> {

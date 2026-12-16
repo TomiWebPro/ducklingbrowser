@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import {
   BadRequestException,
   Body,
@@ -9,14 +8,8 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { safeEqual } from "../auth/safe-equal.js";
 import { SyncService } from "./sync.service.js";
-
-/** Constant-time string compare; false on length mismatch. */
-function safeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ab.length === bb.length && timingSafeEqual(ab, bb);
-}
 
 @Controller("v1/internal")
 export class InternalController {

@@ -1040,10 +1040,13 @@ async fn handle_http(
       match proxied_http_client(upstream) {
         Ok(c) => c,
         Err(e) => {
-          log::error!("Failed to create proxy client: {}", e);
+          log::error!(
+            "Failed to create proxy client: {}",
+            crate::log_redaction::text(&e.to_string())
+          );
           let mut response = Response::new(Full::new(Bytes::from(format!(
             "Proxy configuration error: {}",
-            e
+            crate::log_redaction::text(&e.to_string())
           ))));
           *response.status_mut() = StatusCode::BAD_GATEWAY;
           return Ok(response);
@@ -1066,6 +1069,7 @@ async fn handle_http(
     "DELETE" => client.delete(&uri),
     "PATCH" => client.patch(&uri),
     "HEAD" => client.head(&uri),
+    "OPTIONS" => client.request(reqwest::Method::OPTIONS, &uri),
     _ => {
       let mut response = Response::new(Full::new(Bytes::from("Unsupported method")));
       *response.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
@@ -1270,32 +1274,29 @@ pub async fn handle_proxy_connection(
 
         let mut remaining = [0u8; 4096];
         let mut total_read = n;
-        let max_reads = 100;
-        let mut reads = 0;
+        let header_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
 
-        loop {
-          if reads >= max_reads {
+        while total_read < MAX_HTTP_HEADER_BUFFER {
+          if full_request.windows(4).any(|w| w == b"\r\n\r\n")
+            || full_request.windows(2).any(|w| w == b"\n\n")
+          {
             break;
           }
-          match stream.read(&mut remaining).await {
-            Ok(0) => {
-              if full_request.ends_with(b"\r\n\r\n")
-                || full_request.ends_with(b"\n\n")
-                || total_read > 0
-              {
+          let read_res =
+            tokio::time::timeout_at(header_deadline, stream.read(&mut remaining)).await;
+          match read_res {
+            Ok(Ok(0)) => {
+              if total_read > 0 {
                 break;
               }
               return;
             }
-            Ok(m) => {
-              reads += 1;
-              total_read += m;
-              full_request.extend_from_slice(&remaining[..m]);
-              if full_request.ends_with(b"\r\n\r\n") || full_request.ends_with(b"\n\n") {
-                break;
-              }
+            Ok(Ok(m)) => {
+              let take = m.min(MAX_HTTP_HEADER_BUFFER - total_read);
+              total_read += take;
+              full_request.extend_from_slice(&remaining[..take]);
             }
-            Err(_) => {
+            Ok(Err(_)) | Err(_) => {
               if total_read > 0 {
                 break;
               }
@@ -1701,13 +1702,7 @@ async fn handle_connect_from_buffer(
   }
 
   let target = parts[1];
-  let (target_host, target_port) = if let Some(colon_pos) = target.find(':') {
-    let host = &target[..colon_pos];
-    let port: u16 = target[colon_pos + 1..].parse().unwrap_or(443);
-    (host, port)
-  } else {
-    (target, 443)
-  };
+  let (target_host, target_port) = parse_connect_target(target);
 
   // Block if domain is in the DNS blocklist (before any connection)
   if blocklist_matcher.is_blocked(target_host) {
@@ -1795,6 +1790,26 @@ const MAX_HTTP_RESPONSE_BUFFER: usize = 10 * 1024 * 1024;
 /// the body and break all three.
 const PLAIN_HTTP_EXCHANGE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
+fn parse_connect_target(target: &str) -> (&str, u16) {
+  if let Some(after_open) = target.strip_prefix('[') {
+    if let Some((ipv6_host, rest)) = after_open.split_once(']') {
+      let port = rest
+        .strip_prefix(':')
+        .and_then(|p| p.parse::<u16>().ok())
+        .unwrap_or(443);
+      return (ipv6_host, port);
+    }
+  }
+  if let Some((host, port_str)) = target.rsplit_once(':') {
+    // Only treat as host:port when there isn't another ':' (bare IPv6 without brackets).
+    if !host.contains(':') {
+      let port = port_str.parse::<u16>().unwrap_or(443);
+      return (host, port);
+    }
+  }
+  (target, 443)
+}
+
 /// Per-host failure state (last failure instant, consecutive failure count) for
 /// the direct dial path. Process-global — each worker is its own process.
 fn direct_dial_failures() -> &'static Mutex<HashMap<String, (std::time::Instant, u32)>> {
@@ -1808,7 +1823,7 @@ fn direct_dial_failures() -> &'static Mutex<HashMap<String, (std::time::Instant,
 /// DNS recovers.
 fn direct_backoff_remaining(host: &str) -> Option<std::time::Duration> {
   let map = direct_dial_failures();
-  let guard = map.lock().unwrap();
+  let guard = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
   let (last, fails) = guard.get(host).copied()?;
   // Exponential window capped at 30s: 2, 4, 8, 16, 30, 30, ...
   let window = std::time::Duration::from_secs((1u64 << fails.min(5)).min(30));
@@ -1823,7 +1838,7 @@ fn direct_backoff_remaining(host: &str) -> Option<std::time::Duration> {
 /// Record a direct-dial failure for `host`, growing its backoff window.
 fn direct_backoff_record(host: &str) {
   let map = direct_dial_failures();
-  let mut guard = map.lock().unwrap();
+  let mut guard = map.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
   // Bound memory against a page that emits many distinct failing hosts.
   if guard.len() > 2048 {
     guard.retain(|_, (last, _)| last.elapsed() < std::time::Duration::from_secs(60));
@@ -1837,7 +1852,10 @@ fn direct_backoff_record(host: &str) {
 
 /// Clear `host`'s failure state after a successful dial.
 fn direct_backoff_clear(host: &str) {
-  direct_dial_failures().lock().unwrap().remove(host);
+  direct_dial_failures()
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .remove(host);
 }
 
 /// Dial a target directly (no upstream) with a connect timeout and per-host
@@ -2529,5 +2547,18 @@ mod tests {
     assert_eq!(matcher.domains.len(), 2);
     assert!(matcher.is_blocked("domain1.com"));
     assert!(matcher.is_blocked("domain2.com"));
+  }
+
+  #[test]
+  fn parse_connect_target_handles_ipv4_hostname_and_ipv6() {
+    assert_eq!(
+      parse_connect_target("example.com:8443"),
+      ("example.com", 8443)
+    );
+    assert_eq!(parse_connect_target("example.com"), ("example.com", 443));
+    assert_eq!(parse_connect_target("127.0.0.1:8080"), ("127.0.0.1", 8080));
+    assert_eq!(parse_connect_target("[::1]:9443"), ("::1", 9443));
+    assert_eq!(parse_connect_target("[2001:db8::1]"), ("2001:db8::1", 443));
+    assert_eq!(parse_connect_target("::1"), ("::1", 443));
   }
 }

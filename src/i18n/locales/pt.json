@@ -1917,7 +1917,20 @@
     "subscriptionInvalid": "Assinatura inválida: {{detail}}",
     "subscriptionNotFound": "Assinatura não encontrada",
     "agentDownloadsDisabled": "Downloads do agente estão desativados para este perfil",
-    "agentSessionNotFound": "Chat session not found"
+    "agentSessionNotFound": "Chat session not found",
+    "launchConcurrencyLimit": "Limite máximo de inicializações simultâneas atingido. Aguarde uma terminar e tente novamente.",
+    "poolEmptyName": "O nome do pool de proxies não pode ficar vazio",
+    "poolDuplicateName": "Já existe um pool de proxies com este nome",
+    "poolNoMembers": "Um pool de proxies deve conter pelo menos um proxy",
+    "poolInvalidProxy": "O proxy \"{{id}}\" não pode ser adicionado a um pool",
+    "poolNotFound": "Pool de proxies não encontrado",
+    "poolSingleMember": "O pool de proxies tem apenas um membro e não pode alternar",
+    "profileNotInPool": "Este perfil não está atribuído a nenhum pool de proxies",
+    "llmNoKey": "Nenhuma chave de IA configurada",
+    "llmUnknownProvider": "Provedor de IA desconhecido: {{provider}}",
+    "llmEmptyMessages": "As mensagens não podem ficar vazias",
+    "llmRequestFailed": "A solicitação LLM falhou: {{detail}}",
+    "llmRetryExhausted": "A solicitação LLM falhou após novas tentativas: {{detail}}"
   },
   "rail": {
     "profiles": "Perfis",

@@ -221,8 +221,8 @@ impl LlmClient {
     match provider {
       AiProvider::Anthropic => "https://api.anthropic.com/v1/messages".to_string(),
       AiProvider::Google => format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
-        self.model, self.api_key
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
+        self.model
       ),
       AiProvider::Openai => flavor_url(
         self
@@ -794,9 +794,18 @@ pub fn max_llm_concurrency() -> usize {
     .unwrap_or(LLM_MAX_CONCURRENCY)
 }
 
+static DEFAULT_HTTP_CLIENT: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| {
+  reqwest::Client::builder()
+    .timeout(REQUEST_TIMEOUT)
+    .build()
+    .unwrap_or_else(|_| reqwest::Client::new())
+});
+
 /// Semaphore guarding concurrent in-flight requests for one provider.
 pub fn semaphore_for(provider: &str, cap: usize) -> std::sync::Arc<tokio::sync::Semaphore> {
-  let mut semaphores = LLM_SEMAPHORES.lock().unwrap();
+  let mut semaphores = LLM_SEMAPHORES
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
   semaphores
     .entry(provider.to_string())
     .or_insert_with(|| std::sync::Arc::new(tokio::sync::Semaphore::new(cap.max(1))))
@@ -810,16 +819,7 @@ impl LlmClient {
     messages: &[ChatMessage],
     tools: Option<&[ToolSpec]>,
   ) -> Result<LlmResponse, LlmError> {
-    let client = match &self.client {
-      Some(client) => client.clone(),
-      None => reqwest::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .build()
-        .map_err(|e| LlmError {
-          message: format!("Failed to build HTTP client: {e}"),
-          retryable: false,
-        })?,
-    };
+    let client = self.client.as_ref().unwrap_or(&DEFAULT_HTTP_CLIENT);
 
     let flavor = resolve_flavor(
       self.provider,
@@ -852,7 +852,10 @@ impl LlmClient {
         .header("x-api-key", &self.api_key)
         .header("anthropic-version", "2023-06-01")
         .json(&body),
-      AiProvider::Google => client.post(url).json(&body),
+      AiProvider::Google => client
+        .post(url)
+        .header("x-goog-api-key", &self.api_key)
+        .json(&body),
       _ if via_gateway_messages => client
         .post(url)
         .bearer_auth(&self.api_key)
@@ -1597,6 +1600,7 @@ mod tests {
         .and(wiremock::matchers::path(
           "/v1beta/models/gemini-2.5-flash:generateContent",
         ))
+        .and(wiremock::matchers::header("x-goog-api-key", "g-key"))
         .respond_with(
           wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "candidates": [{ "content": { "parts": [{ "text": "g ok" }] } }],
@@ -1617,7 +1621,7 @@ mod tests {
             .unwrap(),
         ),
         endpoint_override: Some(format!(
-          "{}/v1beta/models/gemini-2.5-flash:generateContent?key=g-key",
+          "{}/v1beta/models/gemini-2.5-flash:generateContent",
           mock_server.uri()
         )),
       };

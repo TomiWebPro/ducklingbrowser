@@ -10,8 +10,13 @@ pub struct SyncClient {
 
 impl SyncClient {
   pub fn new(base_url: String, token: String) -> Self {
+    let client = Client::builder()
+      .connect_timeout(std::time::Duration::from_secs(30))
+      .read_timeout(std::time::Duration::from_secs(60))
+      .build()
+      .unwrap_or_else(|_| Client::new());
     Self {
-      client: Client::new(),
+      client,
       base_url: base_url.trim_end_matches('/').to_string(),
       token,
     }

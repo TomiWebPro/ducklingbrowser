@@ -1917,7 +1917,20 @@
     "subscriptionInvalid": "Abonnement invalide : {{detail}}",
     "subscriptionNotFound": "Abonnement introuvable",
     "agentDownloadsDisabled": "Les téléchargements de l'agent sont désactivés pour ce profil",
-    "agentSessionNotFound": "Chat session not found"
+    "agentSessionNotFound": "Chat session not found",
+    "launchConcurrencyLimit": "Nombre maximal de lancements simultanés atteint. Attendez qu'un lancement se termine puis réessayez.",
+    "poolEmptyName": "Le nom du pool de proxys ne peut pas être vide",
+    "poolDuplicateName": "Un pool de proxys portant ce nom existe déjà",
+    "poolNoMembers": "Un pool de proxys doit contenir au moins un proxy",
+    "poolInvalidProxy": "Le proxy \"{{id}}\" ne peut pas être ajouté à un pool",
+    "poolNotFound": "Pool de proxys introuvable",
+    "poolSingleMember": "Le pool de proxys n'a qu'un seul membre et ne peut pas effectuer de rotation",
+    "profileNotInPool": "Ce profil n'est assigné à aucun pool de proxys",
+    "llmNoKey": "Aucune clé IA n'est configurée",
+    "llmUnknownProvider": "Fournisseur d'IA inconnu : {{provider}}",
+    "llmEmptyMessages": "Les messages ne peuvent pas être vides",
+    "llmRequestFailed": "La requête LLM a échoué : {{detail}}",
+    "llmRetryExhausted": "La requête LLM a échoué après plusieurs tentatives : {{detail}}"
   },
   "rail": {
     "profiles": "Profils",

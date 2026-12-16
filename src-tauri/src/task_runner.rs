@@ -39,16 +39,7 @@ fn click_expression(selector: Option<&str>, index: Option<u32>) -> Result<String
     ));
   }
   let selector = selector.ok_or_else(|| "Click requires a selector or an index".to_string())?;
-  let escaped = selector.replace('\\', "\\\\").replace('\'', "\\'");
-  Ok(format!(
-    r#"(() => {{
-      const el = document.querySelector('{escaped}');
-      if (!el) throw new Error('Element not found: {escaped}');
-      el.scrollIntoView({{block: 'center'}});
-      el.click();
-      return true;
-    }})()"#
-  ))
+  Ok(crate::cdp_session::js_click_selector(selector))
 }
 
 fn type_expression(
@@ -62,9 +53,9 @@ fn type_expression(
     )
   } else {
     let selector = selector.ok_or_else(|| "Type requires a selector or an index".to_string())?;
-    let escaped = selector.replace('\\', "\\\\").replace('\'', "\\'");
+    let escaped = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".to_string());
     format!(
-      r#"document.querySelector('{escaped}') || (() => {{ throw new Error('Element not found: {escaped}'); }})()"#
+      r#"document.querySelector({escaped}) || (() => {{ throw new Error('Element not found: ' + {escaped}); }})()"#
     )
   };
   let json_text = serde_json::to_string(text).unwrap_or_else(|_| "\"\"".to_string());
@@ -89,11 +80,11 @@ fn task_profile(task: &TaskDefinition) -> Result<crate::profile::BrowserProfile,
     .profile_id
     .as_deref()
     .ok_or_else(|| "Task has no target profile".to_string())?;
+  let uuid =
+    uuid::Uuid::parse_str(profile_id).map_err(|_| format!("Invalid profile ID '{profile_id}'"))?;
   ProfileManager::instance()
-    .list_profiles()
-    .map_err(|e| format!("Failed to list profiles: {e}"))?
-    .into_iter()
-    .find(|p| p.id.to_string() == profile_id)
+    .get_profile_by_id(&uuid)
+    .map_err(|e| format!("Failed to load profile: {e}"))?
     .ok_or_else(|| format!("Profile '{profile_id}' not found"))
 }
 
@@ -122,9 +113,9 @@ fn scroll_expression(
       r#"(window.__duckling_interactive && window.__duckling_interactive[{index}]) || (() => {{ throw new Error('No element at index {index}'); }})()"#
     )
   } else if let Some(selector) = selector {
-    let escaped = selector.replace('\\', "\\\\").replace('\'', "\\'");
+    let escaped = serde_json::to_string(selector).unwrap_or_else(|_| "\"\"".to_string());
     format!(
-      r#"document.querySelector('{escaped}') || (() => {{ throw new Error('Element not found: {escaped}'); }})()"#
+      r#"document.querySelector({escaped}) || (() => {{ throw new Error('Element not found: ' + {escaped}); }})()"#
     )
   } else {
     "window".to_string()
@@ -148,10 +139,11 @@ fn save_profile_field(path: &str, value: &Value) -> Result<(), String> {
     .ok_or_else(|| format!("Unsupported profile field path '{path}'"))?;
 
   let manager = ProfileManager::instance();
-  let profiles = manager.list_profiles().map_err(|e| e.to_string())?;
-  let mut profile = profiles
-    .into_iter()
-    .find(|p| p.id.to_string() == profile_id)
+  let uuid =
+    uuid::Uuid::parse_str(profile_id).map_err(|_| format!("Invalid profile ID '{profile_id}'"))?;
+  let mut profile = manager
+    .get_profile_by_id(&uuid)
+    .map_err(|e| e.to_string())?
     .ok_or_else(|| format!("Profile '{profile_id}' not found"))?;
 
   match field {
@@ -561,15 +553,16 @@ mod tests {
   #[test]
   fn click_expression_uses_selector() {
     let expr = click_expression(Some("button#go"), None).unwrap();
-    assert!(expr.contains("querySelector('button#go')"));
+    assert!(expr.contains(r#"const s = "button#go";"#));
+    assert!(expr.contains("document.querySelector(s)"));
     assert!(expr.contains("el.click()"));
     assert!(click_expression(None, None).is_err());
   }
 
   #[test]
   fn click_expression_escapes_quotes() {
-    let expr = click_expression(Some("a[title='x']"), None).unwrap();
-    assert!(expr.contains("querySelector('a[title=\\'x\\']')"));
+    let expr = click_expression(Some("a[title='x']\n"), None).unwrap();
+    assert!(expr.contains(r#""a[title='x']\n""#));
   }
 
   #[test]
@@ -581,7 +574,7 @@ mod tests {
   #[test]
   fn type_expression_sets_value() {
     let expr = type_expression(Some("input#q"), None, "hello \"world\"").unwrap();
-    assert!(expr.contains("querySelector('input#q')"));
+    assert!(expr.contains(r#"querySelector("input#q")"#));
     assert!(expr.contains("\"hello \\\"world\\\"\""));
   }
 
@@ -773,7 +766,7 @@ mod tests {
     let page = scroll_expression(None, None, 0, 500).unwrap();
     assert!(page.contains("window.scrollBy(0, 500)"));
     let el = scroll_expression(Some("div.feed"), None, 0, 300).unwrap();
-    assert!(el.contains("querySelector('div.feed')"));
+    assert!(el.contains(r#"querySelector("div.feed")"#));
     assert!(el.contains("scrollBy(0, 300)"));
     let idx = scroll_expression(None, Some(1), 10, 0).unwrap();
     assert!(idx.contains("__duckling_interactive[1]"));

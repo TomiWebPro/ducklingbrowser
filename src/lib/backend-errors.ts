@@ -75,6 +75,20 @@ export type BackendErrorCode =
   | "AGENT_CARD_NOT_FOUND"
   | "AGENT_SESSION_NOT_FOUND"
   | "AGENT_LLM_ERROR"
+  | "CHROMIUM_TERMS_REQUIRED"
+  | "LAUNCH_CONCURRENCY_LIMIT"
+  | "POOL_EMPTY_NAME"
+  | "POOL_DUPLICATE_NAME"
+  | "POOL_NO_MEMBERS"
+  | "POOL_INVALID_PROXY"
+  | "POOL_NOT_FOUND"
+  | "POOL_SINGLE_MEMBER"
+  | "PROFILE_NOT_IN_POOL"
+  | "LLM_NO_KEY"
+  | "LLM_UNKNOWN_PROVIDER"
+  | "LLM_EMPTY_MESSAGES"
+  | "LLM_REQUEST_FAILED"
+  | "LLM_RETRY_EXHAUSTED"
   | "INTERNAL_ERROR";
 
 export interface BackendError {
@@ -286,6 +300,42 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       return t("backendErrors.agentSessionNotFound");
     case "AGENT_LLM_ERROR":
       return t("backendErrors.agentLlmError", {
+        detail: parsed.params?.detail ?? "",
+      });
+    case "CHROMIUM_TERMS_REQUIRED":
+      return t("backendErrors.browserTermsRequired");
+    case "LAUNCH_CONCURRENCY_LIMIT":
+      return t("backendErrors.launchConcurrencyLimit");
+    case "POOL_EMPTY_NAME":
+      return t("backendErrors.poolEmptyName");
+    case "POOL_DUPLICATE_NAME":
+      return t("backendErrors.poolDuplicateName");
+    case "POOL_NO_MEMBERS":
+      return t("backendErrors.poolNoMembers");
+    case "POOL_INVALID_PROXY":
+      return t("backendErrors.poolInvalidProxy", {
+        id: parsed.params?.id ?? "",
+      });
+    case "POOL_NOT_FOUND":
+      return t("backendErrors.poolNotFound");
+    case "POOL_SINGLE_MEMBER":
+      return t("backendErrors.poolSingleMember");
+    case "PROFILE_NOT_IN_POOL":
+      return t("backendErrors.profileNotInPool");
+    case "LLM_NO_KEY":
+      return t("backendErrors.llmNoKey");
+    case "LLM_UNKNOWN_PROVIDER":
+      return t("backendErrors.llmUnknownProvider", {
+        provider: parsed.params?.provider ?? "",
+      });
+    case "LLM_EMPTY_MESSAGES":
+      return t("backendErrors.llmEmptyMessages");
+    case "LLM_REQUEST_FAILED":
+      return t("backendErrors.llmRequestFailed", {
+        detail: parsed.params?.detail ?? "",
+      });
+    case "LLM_RETRY_EXHAUSTED":
+      return t("backendErrors.llmRetryExhausted", {
         detail: parsed.params?.detail ?? "",
       });
     case "CLEAR_ON_CLOSE_UNAVAILABLE":

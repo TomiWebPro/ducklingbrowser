@@ -1917,7 +1917,20 @@
     "subscriptionInvalid": "Geçersiz abonelik: {{detail}}",
     "subscriptionNotFound": "Abonelik bulunamadı",
     "agentDownloadsDisabled": "Bu profil için ajan indirmeleri devre dışı",
-    "agentSessionNotFound": "Chat session not found"
+    "agentSessionNotFound": "Chat session not found",
+    "launchConcurrencyLimit": "Maksimum eşzamanlı tarayıcı başlatma sınırına ulaşıldı. Bir başlatmanın bitmesini bekleyip tekrar deneyin.",
+    "poolEmptyName": "Proxy havuzu adı boş olamaz",
+    "poolDuplicateName": "Bu ada sahip bir proxy havuzu zaten var",
+    "poolNoMembers": "Bir proxy havuzu en az bir proxy içermelidir",
+    "poolInvalidProxy": "\"{{id}}\" proxy'si bir havuza eklenemez",
+    "poolNotFound": "Proxy havuzu bulunamadı",
+    "poolSingleMember": "Proxy havuzunda yalnızca bir üye var ve döndürülemez",
+    "profileNotInPool": "Bu profil herhangi bir proxy havuzuna atanmamış",
+    "llmNoKey": "Yapılandırılmış bir yapay zeka anahtarı yok",
+    "llmUnknownProvider": "Bilinmeyen yapay zeka sağlayıcısı: {{provider}}",
+    "llmEmptyMessages": "Mesajlar boş olamaz",
+    "llmRequestFailed": "LLM isteği başarısız oldu: {{detail}}",
+    "llmRetryExhausted": "Yeniden denemelerden sonra LLM isteği başarısız oldu: {{detail}}"
   },
   "rail": {
     "profiles": "Profiller",

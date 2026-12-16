@@ -1,4 +1,4 @@
-# Single-shot timed cargo wrapper for agentic workflows.
+﻿# Single-shot timed cargo wrapper for agentic workflows.
 #
 # Cold `cargo test --lib` takes minutes (85MB+ MSVC link, `rusqlite bundled` C
 # compile, Tauri build script), so NEVER re-run cargo to collect different
@@ -25,11 +25,12 @@
 #                                 the shared cache; warm incremental rebuilds get
 #                                 slower without it. Restored afterwards.
 
-param(
-  [string]$Workdir = "src-tauri",
-  [Parameter(ValueFromRemainingArguments = $true)]
-  [string[]]$CargoArgs
-)
+$Workdir = "src-tauri"
+$CargoArgs = @($args)
+if ($CargoArgs.Count -ge 2 -and $CargoArgs[0] -eq "-Workdir") {
+  $Workdir = $CargoArgs[1]
+  $CargoArgs = if ($CargoArgs.Count -gt 2) { $CargoArgs[2..($CargoArgs.Count - 1)] } else { @() }
+}
 
 $ErrorActionPreference = "Continue"
 $repoRoot = Split-Path -Parent $PSScriptRoot

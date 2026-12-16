@@ -58,11 +58,89 @@ const MANIFEST_KEY = ".duckling-sync-manifest";
 /** Max presigned-URL lifetime. The client requests ~1h; never mint a URL that
  * outlives this, regardless of a (possibly hostile) client-supplied expiresIn. */
 const MAX_PRESIGN_EXPIRES_IN = 3600;
+const MAX_KEY_LEN = 1024;
 
 /** Clamp a client-supplied expiresIn to a sane positive range. */
 function clampExpiresIn(requested: number | undefined): number {
-  const v = typeof requested === "number" && requested > 0 ? requested : 3600;
+  const v =
+    typeof requested === "number" && Number.isFinite(requested) && requested > 0
+      ? Math.floor(requested)
+      : 3600;
   return Math.min(v, MAX_PRESIGN_EXPIRES_IN);
+}
+
+function clampMaxKeys(requested: number | undefined): number {
+  if (
+    typeof requested !== "number" ||
+    !Number.isFinite(requested) ||
+    requested <= 0
+  ) {
+    return 1000;
+  }
+  return Math.min(Math.floor(requested), 1000);
+}
+
+function isS3NotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const name = "name" in error ? (error as { name?: unknown }).name : undefined;
+  const status =
+    "$metadata" in error
+      ? (error as { $metadata?: { httpStatusCode?: number } }).$metadata
+          ?.httpStatusCode
+      : undefined;
+  return (
+    name === "NotFound" ||
+    name === "NoSuchKey" ||
+    name === "NoSuchBucket" ||
+    name === "404" ||
+    status === 404
+  );
+}
+
+/** Validate an S3 object key from a client DTO: must be a non-empty relative
+ * key without traversal segments, null bytes, leading slashes, or internal
+ * manifest overwrites. */
+function assertValidObjectKey(raw: unknown, fieldName = "key"): string {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_KEY_LEN) {
+    throw new BadRequestException(
+      `${fieldName} must be a non-empty string (max ${MAX_KEY_LEN} chars)`,
+    );
+  }
+  if (raw.includes("\0") || raw.startsWith("/")) {
+    throw new BadRequestException(`${fieldName} must be a relative path`);
+  }
+  const segments = raw.split("/");
+  if (segments.some((s) => s === "..")) {
+    throw new BadRequestException(`${fieldName} must not contain '..'`);
+  }
+  if (segments.at(-1) === MANIFEST_KEY) {
+    throw new BadRequestException(
+      `${fieldName} cannot target internal manifest`,
+    );
+  }
+  return raw;
+}
+
+/** Validate an S3 prefix from a client DTO. */
+function assertValidPrefix(
+  raw: unknown,
+  { allowEmpty }: { allowEmpty: boolean },
+): string {
+  if (typeof raw !== "string" || raw.length > MAX_KEY_LEN) {
+    throw new BadRequestException(
+      `prefix must be a string (max ${MAX_KEY_LEN} chars)`,
+    );
+  }
+  if (!allowEmpty && raw.trim().length === 0) {
+    throw new BadRequestException("prefix must not be empty");
+  }
+  if (raw.includes("\0") || raw.startsWith("/")) {
+    throw new BadRequestException("prefix must be a relative path");
+  }
+  if (raw.split("/").some((s) => s === "..")) {
+    throw new BadRequestException("prefix must not contain '..'");
+  }
+  return raw;
 }
 
 /** Only this metadata key is meaningful to sync (LWW conflict resolution).
@@ -70,7 +148,7 @@ function clampExpiresIn(requested: number | undefined): number {
 function sanitizeMetadata(
   metadata: Record<string, string> | undefined,
 ): Record<string, string> | undefined {
-  if (!metadata) return undefined;
+  if (!metadata || typeof metadata !== "object") return undefined;
   const out: Record<string, string> = {};
   if (typeof metadata["updated-at"] === "string") {
     out["updated-at"] = metadata["updated-at"];
@@ -163,12 +241,12 @@ export class SyncService implements OnModuleInit {
           if (isAlreadyOwned) {
             this.s3Ready = true;
           } else {
-            console.error("Failed to create S3 bucket:", createError);
+            this.logger.error("Failed to create S3 bucket", createError);
             throw createError;
           }
         }
       } else {
-        console.error("S3 connection failed:", error);
+        this.logger.error("S3 connection failed", error);
         throw error;
       }
     }
@@ -269,7 +347,8 @@ export class SyncService implements OnModuleInit {
   }
 
   async stat(dto: StatRequestDto, ctx: UserContext): Promise<StatResponseDto> {
-    const key = this.scopeKey(ctx, dto.key);
+    const rawKey = assertValidObjectKey(dto?.key);
+    const key = this.scopeKey(ctx, rawKey);
     this.validateKeyAccess(ctx, key);
 
     try {
@@ -290,12 +369,7 @@ export class SyncService implements OnModuleInit {
         metadata: response.Metadata,
       };
     } catch (error: unknown) {
-      if (
-        error &&
-        typeof error === "object" &&
-        "name" in error &&
-        error.name === "NotFound"
-      ) {
+      if (isS3NotFoundError(error)) {
         return { exists: false };
       }
       throw error;
@@ -306,7 +380,8 @@ export class SyncService implements OnModuleInit {
     dto: PresignUploadRequestDto,
     ctx: UserContext,
   ): Promise<PresignUploadResponseDto> {
-    const key = this.scopeKey(ctx, dto.key);
+    const rawKey = assertValidObjectKey(dto?.key);
+    const key = this.scopeKey(ctx, rawKey);
     this.validateKeyAccess(ctx, key);
 
     // Check profile limit for cloud users
@@ -320,10 +395,14 @@ export class SyncService implements OnModuleInit {
     // Whitelist metadata to the single key sync relies on, so a client can't
     // sign arbitrary x-amz-meta-* values into its objects.
     const metadata = sanitizeMetadata(dto.metadata);
+    const contentType =
+      typeof dto.contentType === "string" && dto.contentType.length > 0
+        ? dto.contentType
+        : "application/octet-stream";
     const command = new PutCmd({
       Bucket: this.bucket,
       Key: key,
-      ContentType: dto.contentType || "application/octet-stream",
+      ContentType: contentType,
       // Signed into the presigned URL as `x-amz-meta-*`. The client must send
       // exactly these headers on the PUT, so we echo them in the response.
       Metadata: metadata,
@@ -341,7 +420,7 @@ export class SyncService implements OnModuleInit {
     });
 
     // Report profile usage after upload presign if key is under profiles/
-    if (ctx.mode === "cloud" && dto.key.startsWith("profiles/")) {
+    if (ctx.mode === "cloud" && rawKey.startsWith("profiles/")) {
       this.reportProfileUsageAsync(ctx);
     }
 
@@ -363,7 +442,8 @@ export class SyncService implements OnModuleInit {
     dto: PresignDownloadRequestDto,
     ctx: UserContext,
   ): Promise<PresignDownloadResponseDto> {
-    const key = this.scopeKey(ctx, dto.key);
+    const rawKey = assertValidObjectKey(dto?.key);
+    const key = this.scopeKey(ctx, rawKey);
     this.validateKeyAccess(ctx, key);
 
     const expiresIn = clampExpiresIn(dto.expiresIn);
@@ -386,7 +466,8 @@ export class SyncService implements OnModuleInit {
     dto: DeleteRequestDto,
     ctx: UserContext,
   ): Promise<DeleteResponseDto> {
-    const key = this.scopeKey(ctx, dto.key);
+    const rawKey = assertValidObjectKey(dto?.key);
+    const key = this.scopeKey(ctx, rawKey);
     this.validateKeyAccess(ctx, key);
 
     let deleted = false;
@@ -400,15 +481,27 @@ export class SyncService implements OnModuleInit {
         }),
       );
       deleted = true;
-    } catch {
-      deleted = false;
+    } catch (error: unknown) {
+      if (isS3NotFoundError(error)) {
+        deleted = false;
+      } else {
+        throw error;
+      }
     }
 
     if (dto.tombstoneKey) {
-      const scopedTombstoneKey = this.scopeKey(ctx, dto.tombstoneKey);
+      const rawTombstoneKey = assertValidObjectKey(
+        dto.tombstoneKey,
+        "tombstoneKey",
+      );
+      const scopedTombstoneKey = this.scopeKey(ctx, rawTombstoneKey);
+      this.validateKeyAccess(ctx, scopedTombstoneKey);
       const tombstoneData = JSON.stringify({
         id: key,
-        deleted_at: dto.deletedAt || new Date().toISOString(),
+        deleted_at:
+          typeof dto.deletedAt === "string" && dto.deletedAt.length > 0
+            ? dto.deletedAt
+            : new Date().toISOString(),
       });
 
       await this.s3Client.send(
@@ -423,7 +516,7 @@ export class SyncService implements OnModuleInit {
     }
 
     // Report profile usage after delete if key is under profiles/
-    if (ctx.mode === "cloud" && dto.key.startsWith("profiles/")) {
+    if (ctx.mode === "cloud" && rawKey.startsWith("profiles/")) {
       this.reportProfileUsageAsync(ctx);
     }
 
@@ -435,7 +528,8 @@ export class SyncService implements OnModuleInit {
   }
 
   async list(dto: ListRequestDto, ctx?: UserContext): Promise<ListResponseDto> {
-    const prefix = ctx ? this.scopeKey(ctx, dto.prefix) : dto.prefix;
+    const rawPrefix = assertValidPrefix(dto?.prefix, { allowEmpty: true });
+    const prefix = ctx ? this.scopeKey(ctx, rawPrefix) : rawPrefix;
     // Enforce scope on the read side too, so a crafted absolute prefix can't
     // enumerate another tenant's objects.
     if (ctx) this.validateKeyAccess(ctx, prefix);
@@ -444,8 +538,11 @@ export class SyncService implements OnModuleInit {
       new ListObjectsV2Command({
         Bucket: this.bucket,
         Prefix: prefix,
-        MaxKeys: dto.maxKeys || 1000,
-        ContinuationToken: dto.continuationToken,
+        MaxKeys: clampMaxKeys(dto?.maxKeys),
+        ContinuationToken:
+          typeof dto?.continuationToken === "string"
+            ? dto.continuationToken
+            : undefined,
       }),
     );
 
@@ -479,13 +576,21 @@ export class SyncService implements OnModuleInit {
     // Cap batch size: each item triggers a signing operation, so an unbounded
     // array is a CPU/memory amplification vector for an authenticated caller.
     if (
-      !Array.isArray(dto.items) ||
+      !Array.isArray(dto?.items) ||
       dto.items.length > SyncService.MAX_BATCH_ITEMS
     ) {
       throw new BadRequestException(
         `items must be an array of at most ${SyncService.MAX_BATCH_ITEMS} entries`,
       );
     }
+    const validatedItems = dto.items.map((item, idx) => ({
+      rawKey: assertValidObjectKey(item?.key, `items[${idx}].key`),
+      contentType:
+        typeof item?.contentType === "string" && item.contentType.length > 0
+          ? item.contentType
+          : "application/octet-stream",
+    }));
+
     // Check profile limit for cloud users
     if (ctx.mode === "cloud" && ctx.profileLimit > 0) {
       await this.checkProfileLimit(ctx);
@@ -495,20 +600,20 @@ export class SyncService implements OnModuleInit {
     const expiresAt = new Date(Date.now() + expiresIn * 1000);
 
     const items = await Promise.all(
-      dto.items.map(async (item) => {
-        const key = this.scopeKey(ctx, item.key);
+      validatedItems.map(async (item) => {
+        const key = this.scopeKey(ctx, item.rawKey);
         this.validateKeyAccess(ctx, key);
 
         const command = new PutCmd({
           Bucket: this.bucket,
           Key: key,
-          ContentType: item.contentType || "application/octet-stream",
+          ContentType: item.contentType,
         });
 
         const url = await getSignedUrl(this.s3Client, command, { expiresIn });
 
         return {
-          key: item.key,
+          key: item.rawKey,
           url,
           expiresAt: expiresAt.toISOString(),
         };
@@ -518,7 +623,7 @@ export class SyncService implements OnModuleInit {
     // Report profile usage if any key is under profiles/
     if (
       ctx.mode === "cloud" &&
-      dto.items.some((item) => item.key.startsWith("profiles/"))
+      validatedItems.some((item) => item.rawKey.startsWith("profiles/"))
     ) {
       this.reportProfileUsageAsync(ctx);
     }
@@ -526,8 +631,8 @@ export class SyncService implements OnModuleInit {
     // One bump per scope touched by this batch (usually one).
     if (items.length > 0) {
       const scopesSeen = new Set<string>();
-      for (const item of dto.items) {
-        const key = this.scopeKey(ctx, item.key);
+      for (const item of validatedItems) {
+        const key = this.scopeKey(ctx, item.rawKey);
         const scope = this.scopeForKey(ctx, key);
         if (scope !== null && !scopesSeen.has(scope)) {
           scopesSeen.add(scope);
@@ -545,18 +650,21 @@ export class SyncService implements OnModuleInit {
     ctx: UserContext,
   ): Promise<PresignDownloadBatchResponseDto> {
     if (
-      !Array.isArray(dto.keys) ||
+      !Array.isArray(dto?.keys) ||
       dto.keys.length > SyncService.MAX_BATCH_ITEMS
     ) {
       throw new BadRequestException(
         `keys must be an array of at most ${SyncService.MAX_BATCH_ITEMS} entries`,
       );
     }
+    const validatedKeys = dto.keys.map((rawKey, idx) =>
+      assertValidObjectKey(rawKey, `keys[${idx}]`),
+    );
     const expiresIn = clampExpiresIn(dto.expiresIn);
     const expiresAt = new Date(Date.now() + expiresIn * 1000);
 
     const items = await Promise.all(
-      dto.keys.map(async (rawKey) => {
+      validatedKeys.map(async (rawKey) => {
         const key = this.scopeKey(ctx, rawKey);
         this.validateKeyAccess(ctx, key);
 
@@ -582,16 +690,12 @@ export class SyncService implements OnModuleInit {
     dto: DeletePrefixRequestDto,
     ctx: UserContext,
   ): Promise<DeletePrefixResponseDto> {
-    const prefix = this.scopeKey(ctx, dto.prefix);
-    // Bulk delete is the highest-blast-radius op, yet it was the only mutating
-    // path that skipped this check — so a client passing an absolute prefix
-    // (one already starting with its own/team scope, which scopeKey returns
-    // verbatim) could wipe an entire shared namespace. Enforce scope, and
-    // refuse an empty scoped prefix (which would match the whole scope).
+    // Reject empty/whitespace prefixes BEFORE scoping with ctx.prefix —
+    // otherwise in cloud mode `${ctx.prefix}${""}` is non-empty and wipes
+    // the user's entire namespace!
+    const rawPrefix = assertValidPrefix(dto?.prefix, { allowEmpty: false });
+    const prefix = this.scopeKey(ctx, rawPrefix);
     this.validateKeyAccess(ctx, prefix);
-    if (ctx.mode === "cloud" && prefix.length === 0) {
-      throw new ForbiddenException("Refusing to delete an empty prefix");
-    }
     let deletedCount = 0;
     let tombstoneCreated = false;
     let continuationToken: string | undefined;
@@ -633,11 +737,18 @@ export class SyncService implements OnModuleInit {
 
     // Create tombstone if requested
     if (dto.tombstoneKey && deletedCount > 0) {
-      const scopedTombstoneKey = this.scopeKey(ctx, dto.tombstoneKey);
+      const rawTombstoneKey = assertValidObjectKey(
+        dto.tombstoneKey,
+        "tombstoneKey",
+      );
+      const scopedTombstoneKey = this.scopeKey(ctx, rawTombstoneKey);
       this.validateKeyAccess(ctx, scopedTombstoneKey);
       const tombstoneData = JSON.stringify({
-        prefix: dto.prefix,
-        deleted_at: dto.deletedAt || new Date().toISOString(),
+        prefix: rawPrefix,
+        deleted_at:
+          typeof dto.deletedAt === "string" && dto.deletedAt.length > 0
+            ? dto.deletedAt
+            : new Date().toISOString(),
         deleted_count: deletedCount,
       });
 
@@ -810,7 +921,9 @@ export class SyncService implements OnModuleInit {
       switchMap((events) => of(...events)),
       filter((event): event is SubscribeEventDto => event !== null),
       catchError((error) => {
-        console.error("Error in subscribe poll:", error);
+        this.logger.error(
+          `Error in subscribe poll: ${error instanceof Error ? error.message : String(error)}`,
+        );
         return of({ type: "ping" as const });
       }),
     );
@@ -1036,12 +1149,13 @@ export class SyncService implements OnModuleInit {
     userId: string,
     count: number,
   ): Promise<void> {
+    if (!this.backendInternalUrl || !this.backendInternalKey) return;
     const url = `${this.backendInternalUrl}/api/auth/internal/profile-usage`;
     const response = await fetch(url, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-internal-key": this.backendInternalKey ?? "undefined",
+        "x-internal-key": this.backendInternalKey,
       },
       body: JSON.stringify({ userId, count }),
     });

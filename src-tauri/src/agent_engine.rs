@@ -188,26 +188,36 @@ fn now_ms() -> u64 {
 
 fn register_agent_run(run_id: &str, label: String) -> Arc<AtomicBool> {
   let flag = Arc::new(AtomicBool::new(false));
-  AGENT_RUNS.lock().unwrap().insert(
-    run_id.to_string(),
-    AgentRunState {
-      cancel: flag.clone(),
-      label,
-      started_ms: now_ms(),
-      step: "starting".to_string(),
-    },
-  );
+  AGENT_RUNS
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .insert(
+      run_id.to_string(),
+      AgentRunState {
+        cancel: flag.clone(),
+        label,
+        started_ms: now_ms(),
+        step: "starting".to_string(),
+      },
+    );
   flag
 }
 
 fn update_run_step(run_id: &str, step: String) {
-  if let Some(state) = AGENT_RUNS.lock().unwrap().get_mut(run_id) {
+  if let Some(state) = AGENT_RUNS
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .get_mut(run_id)
+  {
     state.step = step;
   }
 }
 
 fn finish_agent_run(run_id: &str) {
-  AGENT_RUNS.lock().unwrap().remove(run_id);
+  AGENT_RUNS
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .remove(run_id);
 }
 
 /// Request cancellation of an in-flight run. Returns true when a live run
@@ -215,7 +225,7 @@ fn finish_agent_run(run_id: &str) {
 pub fn cancel_agent_run(run_id: &str) -> bool {
   AGENT_RUNS
     .lock()
-    .unwrap()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
     .get(run_id)
     .map(|state| {
       state.cancel.store(true, Ordering::SeqCst);
@@ -248,7 +258,16 @@ pub fn active_agent_runs() -> Vec<ActiveAgentRun> {
 
 /// Pending mutations recorded as cards, awaiting confirmation. Keyed by card
 /// id so `agent_chat_confirm` can re-dispatch the original tool call.
-static PENDING_ACTIONS: LazyLock<Mutex<HashMap<String, (String, serde_json::Value)>>> =
+const MAX_PENDING_ACTIONS: usize = 256;
+const PENDING_ACTION_TTL: std::time::Duration = std::time::Duration::from_secs(7200);
+
+struct PendingAction {
+  tool: String,
+  args: serde_json::Value,
+  created_at: std::time::Instant,
+}
+
+static PENDING_ACTIONS: LazyLock<Mutex<HashMap<String, PendingAction>>> =
   LazyLock::new(|| Mutex::new(HashMap::new()));
 
 fn code_error(code: &str, params: serde_json::Value) -> String {
@@ -590,10 +609,30 @@ fn record_card(tool_name: &str, args: &serde_json::Value) -> ChangeCard {
     diff: serde_json::json!({ "tool": tool_name, "args": args }),
     reversible,
   };
-  PENDING_ACTIONS
+  let mut pending = PENDING_ACTIONS
     .lock()
-    .unwrap()
-    .insert(id, (tool_name.to_string(), args.clone()));
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
+  let now = std::time::Instant::now();
+  pending.retain(|_, v| now.saturating_duration_since(v.created_at) < PENDING_ACTION_TTL);
+  while pending.len() >= MAX_PENDING_ACTIONS {
+    if let Some(oldest) = pending
+      .iter()
+      .min_by_key(|(_, v)| v.created_at)
+      .map(|(k, _)| k.clone())
+    {
+      pending.remove(&oldest);
+    } else {
+      break;
+    }
+  }
+  pending.insert(
+    id,
+    PendingAction {
+      tool: tool_name.to_string(),
+      args: args.clone(),
+      created_at: now,
+    },
+  );
   card
 }
 
@@ -1474,8 +1513,16 @@ pub async fn agent_chat_confirm(card_ids: Vec<String>) -> Result<serde_json::Val
 /// Dispatch one pending card by id. Shared by interactive confirm and
 /// unattended runs so both paths execute the exact same tool call.
 async fn dispatch_pending_card(id: &str) -> Result<serde_json::Value, serde_json::Value> {
-  let action = PENDING_ACTIONS.lock().unwrap().remove(id);
-  let Some((tool_name, args)) = action else {
+  let action = PENDING_ACTIONS
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner())
+    .remove(id);
+  let Some(PendingAction {
+    tool: tool_name,
+    args,
+    ..
+  }) = action
+  else {
     return Err(serde_json::json!({ "id": id, "error": card_not_found(id) }));
   };
   match dispatch_agent_tool(&tool_name, &args).await {
@@ -1518,7 +1565,10 @@ pub async fn apply_cards_for_unattended(
       }));
       // Drop the pending action so it can never be confirmed later by
       // accident; the skip is recorded in run history.
-      PENDING_ACTIONS.lock().unwrap().remove(&card.id);
+      PENDING_ACTIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&card.id);
       continue;
     }
     match dispatch_pending_card(&card.id).await {
@@ -1540,7 +1590,9 @@ fn card_title_for_from_diff(card: &ChangeCard) -> String {
 
 #[tauri::command]
 pub fn agent_chat_decline(card_ids: Vec<String>) -> Result<serde_json::Value, String> {
-  let mut pending = PENDING_ACTIONS.lock().unwrap();
+  let mut pending = PENDING_ACTIONS
+    .lock()
+    .unwrap_or_else(|poisoned| poisoned.into_inner());
   for id in &card_ids {
     pending.remove(id);
   }
@@ -1841,7 +1893,10 @@ mod tests {
       .unwrap();
       let card = card.expect("safe mode must record a card");
       assert!(text.contains("waiting for the user's confirmation"));
-      PENDING_ACTIONS.lock().unwrap().remove(&card.id);
+      PENDING_ACTIONS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&card.id);
 
       // Full-auto mode: the same call dispatches immediately and fails
       // offline (no running browser) instead of recording a card.

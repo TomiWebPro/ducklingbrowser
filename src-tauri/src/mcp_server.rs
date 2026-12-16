@@ -122,9 +122,12 @@ impl From<crate::cdp_session::CdpError> for McpError {
 }
 
 const DEFAULT_MCP_PORT: u16 = 51080;
+const MAX_MCP_SESSIONS: usize = 256;
+const MCP_SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
 
 struct McpSession {
   initialized: bool,
+  last_seen: std::time::Instant,
 }
 
 struct McpServerInner {
@@ -2524,9 +2527,29 @@ impl McpServer {
     let session_id = Uuid::new_v4().to_string();
     {
       let mut inner = self.inner.lock().await;
+      let now = std::time::Instant::now();
       inner
         .sessions
-        .insert(session_id.clone(), McpSession { initialized: false });
+        .retain(|_, s| now.saturating_duration_since(s.last_seen) < MCP_SESSION_TTL);
+      while inner.sessions.len() >= MAX_MCP_SESSIONS {
+        if let Some(oldest_key) = inner
+          .sessions
+          .iter()
+          .min_by_key(|(_, s)| s.last_seen)
+          .map(|(k, _)| k.clone())
+        {
+          inner.sessions.remove(&oldest_key);
+        } else {
+          break;
+        }
+      }
+      inner.sessions.insert(
+        session_id.clone(),
+        McpSession {
+          initialized: false,
+          last_seen: now,
+        },
+      );
     }
 
     let result = serde_json::json!({
@@ -5754,17 +5777,7 @@ impl McpServer {
     let cdp_port = self.get_cdp_port_for_profile(&profile).await?;
     let ws_url = self.get_cdp_ws_url(cdp_port).await?;
 
-    let selector_escaped = selector.replace('\\', "\\\\").replace('\'', "\\'");
-    let js = format!(
-      r#"(() => {{
-        const el = document.querySelector('{}');
-        if (!el) throw new Error('Element not found: {}');
-        el.scrollIntoView({{block: 'center'}});
-        el.click();
-        return true;
-      }})()"#,
-      selector_escaped, selector_escaped
-    );
+    let js = crate::cdp_session::js_click_selector(selector);
 
     // Use send_cdp_and_wait_for_load: if the click triggers navigation,
     // we wait for the new page to load. If not, the 10s timeout expires
@@ -5835,32 +5848,7 @@ impl McpServer {
     let cdp_port = self.get_cdp_port_for_profile(&profile).await?;
     let ws_url = self.get_cdp_ws_url(cdp_port).await?;
 
-    let selector_escaped = selector.replace('\\', "\\\\").replace('\'', "\\'");
-    let focus_js = if clear_first {
-      format!(
-        r#"(() => {{
-          const el = document.querySelector('{}');
-          if (!el) throw new Error('Element not found: {}');
-          el.scrollIntoView({{block: 'center'}});
-          el.focus();
-          el.value = '';
-          el.dispatchEvent(new Event('input', {{bubbles: true}}));
-          return true;
-        }})()"#,
-        selector_escaped, selector_escaped
-      )
-    } else {
-      format!(
-        r#"(() => {{
-          const el = document.querySelector('{}');
-          if (!el) throw new Error('Element not found: {}');
-          el.scrollIntoView({{block: 'center'}});
-          el.focus();
-          return true;
-        }})()"#,
-        selector_escaped, selector_escaped
-      )
-    };
+    let focus_js = crate::cdp_session::js_focus_selector(selector, clear_first);
 
     let focus_result = self
       .send_cdp(
@@ -5926,30 +5914,7 @@ impl McpServer {
     let cdp_port = self.get_cdp_port_for_profile(&profile).await?;
     let ws_url = self.get_cdp_ws_url(cdp_port).await?;
 
-    let js = if let Some(sel) = selector {
-      let sel_escaped = sel.replace('\\', "\\\\").replace('\'', "\\'");
-      if format == "html" {
-        format!(
-          r#"(() => {{
-            const el = document.querySelector('{}');
-            return el ? el.outerHTML : null;
-          }})()"#,
-          sel_escaped
-        )
-      } else {
-        format!(
-          r#"(() => {{
-            const el = document.querySelector('{}');
-            return el ? el.innerText : null;
-          }})()"#,
-          sel_escaped
-        )
-      }
-    } else if format == "html" {
-      "document.documentElement.outerHTML".to_string()
-    } else {
-      "document.body.innerText".to_string()
-    };
+    let js = crate::cdp_session::js_query_content(selector, format == "html");
 
     let result = self
       .send_cdp(

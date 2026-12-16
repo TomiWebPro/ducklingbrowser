@@ -1917,7 +1917,20 @@
     "subscriptionInvalid": "無効なサブスクリプションです: {{detail}}",
     "subscriptionNotFound": "サブスクリプションが見つかりません",
     "agentDownloadsDisabled": "このプロファイルではエージェントのダウンロードが無効です",
-    "agentSessionNotFound": "Chat session not found"
+    "agentSessionNotFound": "Chat session not found",
+    "launchConcurrencyLimit": "同時ブラウザ起動数の上限に達しました。起動が完了してから再度お試しください。",
+    "poolEmptyName": "プロキシプール名は空にできません",
+    "poolDuplicateName": "この名前のプロキシプールはすでに存在します",
+    "poolNoMembers": "プロキシプールには少なくとも1つのプロキシが必要です",
+    "poolInvalidProxy": "プロキシ \"{{id}}\" はプールに追加できません",
+    "poolNotFound": "プロキシプールが見つかりません",
+    "poolSingleMember": "プロキシプールにメンバーが1つしかないためローテーションできません",
+    "profileNotInPool": "このプロファイルはプロキシプールに割り当てられていません",
+    "llmNoKey": "AIキーが設定されていません",
+    "llmUnknownProvider": "不明なAIプロバイダー: {{provider}}",
+    "llmEmptyMessages": "メッセージは空にできません",
+    "llmRequestFailed": "LLMリクエストに失敗しました: {{detail}}",
+    "llmRetryExhausted": "リトライ後もLLMリクエストに失敗しました: {{detail}}"
   },
   "rail": {
     "profiles": "プロファイル",

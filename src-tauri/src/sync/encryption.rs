@@ -8,8 +8,8 @@ use rand::RngExt;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-const E2E_FILE_HEADER: &[u8] = b"DBE2E";
-const E2E_FILE_VERSION: u8 = 1;
+const E2E_FILE_HEADER: &[u8; 5] = b"DBE2E";
+const E2E_LEGACY_VERSION: u8 = 1;
 
 /// Argon2id is intentionally expensive (~80–150 ms per call). During an
 /// encryption rollover, every synced entity (proxy, group, vpn, extension,
@@ -43,140 +43,21 @@ fn get_e2e_password_path() -> std::path::PathBuf {
   crate::app_dirs::settings_dir().join("e2e_password.dat")
 }
 
-fn get_vault_password() -> String {
-  env!("DUCKLING_BROWSER_VAULT_PASSWORD").to_string()
-}
-
 pub fn store_e2e_password(password: &str) -> Result<(), String> {
   invalidate_key_cache();
   let file_path = get_e2e_password_path();
-
-  if let Some(parent) = file_path.parent() {
-    std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create directory: {e}"))?;
-  }
-
-  let vault_password = get_vault_password();
-  let salt_bytes: [u8; 16] = rand::rng().random();
-  let salt =
-    SaltString::encode_b64(&salt_bytes).map_err(|e| format!("Failed to encode salt: {e}"))?;
-  let argon2 = Argon2::default();
-  let password_hash = argon2
-    .hash_password(vault_password.as_bytes(), &salt)
-    .map_err(|e| format!("Argon2 key derivation failed: {e}"))?;
-  let hash_value = password_hash.hash.unwrap();
-  let hash_bytes = hash_value.as_bytes();
-
-  let key_bytes: [u8; 32] = hash_bytes[..32]
-    .try_into()
-    .map_err(|_| "Invalid key length")?;
-  let key = Key::<Aes256Gcm>::from(key_bytes);
-  let cipher = Aes256Gcm::new(&key);
-  let nonce_bytes: [u8; 12] = rand::rng().random();
-  let nonce = aes_gcm::Nonce::from(nonce_bytes);
-
-  let ciphertext = cipher
-    .encrypt(&nonce, password.as_bytes())
-    .map_err(|e| format!("Encryption failed: {e}"))?;
-
-  let mut file_data = Vec::new();
-  file_data.extend_from_slice(E2E_FILE_HEADER);
-  file_data.push(E2E_FILE_VERSION);
-
-  let salt_str = salt.as_str();
-  file_data.push(salt_str.len() as u8);
-  file_data.extend_from_slice(salt_str.as_bytes());
-  file_data.extend_from_slice(&nonce);
-  file_data.extend_from_slice(&(ciphertext.len() as u32).to_le_bytes());
-  file_data.extend_from_slice(&ciphertext);
-
-  std::fs::write(&file_path, file_data)
-    .map_err(|e| format!("Failed to write e2e password file: {e}"))?;
-  crate::app_dirs::restrict_to_owner(std::path::Path::new(&file_path));
-
-  Ok(())
+  crate::vault::write_encrypted(&file_path, E2E_FILE_HEADER, password.as_bytes())
 }
 
 pub fn load_e2e_password() -> Result<Option<String>, String> {
   let file_path = get_e2e_password_path();
-  if !file_path.exists() {
+  let Some(plaintext) =
+    crate::vault::read_encrypted(&file_path, E2E_FILE_HEADER, E2E_LEGACY_VERSION)?
+  else {
     return Ok(None);
-  }
-
-  let file_data =
-    std::fs::read(&file_path).map_err(|e| format!("Failed to read e2e password file: {e}"))?;
-
-  if file_data.len() < E2E_FILE_HEADER.len() + 1 {
-    return Ok(None);
-  }
-
-  if &file_data[..E2E_FILE_HEADER.len()] != E2E_FILE_HEADER {
-    return Ok(None);
-  }
-
-  let version = file_data[E2E_FILE_HEADER.len()];
-  if version != E2E_FILE_VERSION {
-    return Ok(None);
-  }
-
-  let mut offset = E2E_FILE_HEADER.len() + 1;
-
-  if offset >= file_data.len() {
-    return Ok(None);
-  }
-  let salt_len = file_data[offset] as usize;
-  offset += 1;
-
-  if offset + salt_len > file_data.len() {
-    return Ok(None);
-  }
-  let salt_str = std::str::from_utf8(&file_data[offset..offset + salt_len])
-    .map_err(|_| "Invalid salt encoding")?;
-  offset += salt_len;
-
-  let salt = SaltString::from_b64(salt_str).map_err(|e| format!("Invalid salt: {e}"))?;
-
-  if offset + 12 > file_data.len() {
-    return Ok(None);
-  }
-  let nonce_bytes: [u8; 12] = file_data[offset..offset + 12]
-    .try_into()
-    .map_err(|_| "Invalid nonce")?;
-  let nonce = aes_gcm::Nonce::from(nonce_bytes);
-  offset += 12;
-
-  if offset + 4 > file_data.len() {
-    return Ok(None);
-  }
-  let ciphertext_len =
-    u32::from_le_bytes(file_data[offset..offset + 4].try_into().unwrap()) as usize;
-  offset += 4;
-
-  if offset + ciphertext_len > file_data.len() {
-    return Ok(None);
-  }
-  let ciphertext = &file_data[offset..offset + ciphertext_len];
-
-  let vault_password = get_vault_password();
-  let argon2 = Argon2::default();
-  let password_hash = argon2
-    .hash_password(vault_password.as_bytes(), &salt)
-    .map_err(|e| format!("Argon2 key derivation failed: {e}"))?;
-  let hash_value = password_hash.hash.unwrap();
-  let hash_bytes = hash_value.as_bytes();
-
-  let key_bytes: [u8; 32] = hash_bytes[..32]
-    .try_into()
-    .map_err(|_| "Invalid key length")?;
-  let key = Key::<Aes256Gcm>::from(key_bytes);
-  let cipher = Aes256Gcm::new(&key);
-
-  let plaintext = cipher
-    .decrypt(&nonce, ciphertext)
-    .map_err(|e| format!("Decryption failed: {e}"))?;
-
+  };
   let password =
     String::from_utf8(plaintext).map_err(|e| format!("Invalid UTF-8 in password: {e}"))?;
-
   Ok(Some(password))
 }
 

@@ -109,6 +109,7 @@ mod subscription_manager;
 mod tag_manager;
 mod task_runner;
 mod team_lock;
+mod vault;
 mod version_updater;
 pub mod vpn;
 pub mod vpn_worker_runner;
@@ -2436,24 +2437,26 @@ pub fn run_with_builder(
       // Start the subscription auto-refresh loop in the background
       subscription_manager::start_subscription_loop(app.handle().clone());
 
-      // Start cloud auth background refresh loop
-      let app_handle_cloud = app.handle().clone();
-      tauri::async_runtime::spawn(async move {
-        // On startup, refresh sync token and proxy config in PARALLEL.
-        // api_call_with_retry handles 401/refresh internally.
-        if cloud_auth::CLOUD_AUTH.is_logged_in().await {
-          let sync_token_fut = async {
-            if let Err(e) = cloud_auth::CLOUD_AUTH.get_or_refresh_sync_token().await {
-              log::warn!("Failed to refresh cloud sync token on startup: {e}");
-            }
-          };
-          let proxy_fut = async {
-            cloud_auth::CLOUD_AUTH.sync_cloud_proxy().await;
-          };
-          tokio::join!(sync_token_fut, proxy_fut);
-        }
-        cloud_auth::CloudAuthManager::start_sync_token_refresh_loop(app_handle_cloud).await;
-      });
+      // Start cloud auth background refresh loop only when cloud endpoints are configured.
+      if !cloud_auth::CLOUD_API_URL.is_empty() {
+        let app_handle_cloud = app.handle().clone();
+        tauri::async_runtime::spawn(async move {
+          // On startup, refresh sync token and proxy config in PARALLEL.
+          // api_call_with_retry handles 401/refresh internally.
+          if cloud_auth::CLOUD_AUTH.is_logged_in().await {
+            let sync_token_fut = async {
+              if let Err(e) = cloud_auth::CLOUD_AUTH.get_or_refresh_sync_token().await {
+                log::warn!("Failed to refresh cloud sync token on startup: {e}");
+              }
+            };
+            let proxy_fut = async {
+              cloud_auth::CLOUD_AUTH.sync_cloud_proxy().await;
+            };
+            tokio::join!(sync_token_fut, proxy_fut);
+          }
+          cloud_auth::CloudAuthManager::start_sync_token_refresh_loop(app_handle_cloud).await;
+        });
+      }
 
       Ok(())
     })

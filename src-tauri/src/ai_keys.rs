@@ -1,12 +1,16 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::LazyLock;
 
-use aes_gcm::aead::Aead;
-use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce};
-use argon2::{password_hash::SaltString, Argon2, PasswordHasher};
-use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+static AI_HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+  reqwest::Client::builder()
+    .timeout(std::time::Duration::from_secs(10))
+    .build()
+    .unwrap_or_else(|_| reqwest::Client::new())
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -160,124 +164,27 @@ fn not_found(id: &str) -> String {
 
 const VAULT_HEADER: &[u8; 5] = b"DBKEY";
 
-fn vault_password() -> String {
-  env!("DUCKLING_BROWSER_VAULT_PASSWORD").to_string()
-}
-
-/// Encrypt `payload` into the version-2 Argon2 + AES-256-GCM file layout used
-/// by the token vault (header + version + salt-len + salt + nonce + len + body).
 fn encrypt_payload(payload: &[u8]) -> Result<Vec<u8>, String> {
-  let salt_bytes: [u8; 16] = rand::rng().random();
-  let salt =
-    SaltString::encode_b64(&salt_bytes).map_err(|e| format!("Failed to encode salt: {e}"))?;
-  let argon2 = Argon2::default();
-  let password_hash = argon2
-    .hash_password(vault_password().as_bytes(), &salt)
-    .map_err(|e| format!("Argon2 key derivation failed: {e}"))?;
-  let hash_value = password_hash.hash.unwrap();
-  let hash_bytes = hash_value.as_bytes();
-  let key_bytes: [u8; 32] = hash_bytes[..32]
-    .try_into()
-    .map_err(|_| "Invalid key length")?;
-  let key = Key::<Aes256Gcm>::from(key_bytes);
-  let cipher = Aes256Gcm::new(&key);
-  let nonce_bytes: [u8; 12] = rand::rng().random();
-  let nonce = Nonce::from(nonce_bytes);
-  let ciphertext = cipher
-    .encrypt(&nonce, payload)
-    .map_err(|e| format!("Encryption failed: {e}"))?;
-
-  let mut file_data = Vec::new();
-  file_data.extend_from_slice(VAULT_HEADER);
-  file_data.push(2u8);
-  let salt_str = salt.as_str();
-  file_data.push(salt_str.len() as u8);
-  file_data.extend_from_slice(salt_str.as_bytes());
-  file_data.extend_from_slice(&nonce);
-  file_data.extend_from_slice(&(ciphertext.len() as u32).to_le_bytes());
-  file_data.extend_from_slice(&ciphertext);
-  Ok(file_data)
+  crate::vault::encrypt(VAULT_HEADER, payload)
 }
 
 fn decrypt_payload(file_data: &[u8]) -> Result<Vec<u8>, String> {
-  if file_data.len() < 6 || &file_data[0..5] != VAULT_HEADER {
-    return Err("invalid vault header".to_string());
-  }
-  let version = file_data[5];
-  if version != 2 {
-    return Err("unsupported vault version".to_string());
-  }
-
-  let mut offset = 6;
-  if offset >= file_data.len() {
-    return Err("truncated vault".to_string());
-  }
-  let salt_len = file_data[offset] as usize;
-  offset += 1;
-
-  if offset + salt_len > file_data.len() {
-    return Err("truncated vault salt".to_string());
-  }
-  let salt_bytes = &file_data[offset..offset + salt_len];
-  let salt_str = std::str::from_utf8(salt_bytes).map_err(|_| "Invalid salt encoding")?;
-  let salt = SaltString::from_b64(salt_str).map_err(|_| "Invalid salt format")?;
-  offset += salt_len;
-
-  if offset + 12 > file_data.len() {
-    return Err("truncated vault nonce".to_string());
-  }
-  let nonce_bytes: [u8; 12] = file_data[offset..offset + 12]
-    .try_into()
-    .map_err(|_| "Invalid nonce length")?;
-  let nonce = Nonce::from(nonce_bytes);
-  offset += 12;
-
-  if offset + 4 > file_data.len() {
-    return Err("truncated vault length".to_string());
-  }
-  let ciphertext_len =
-    u32::from_le_bytes(file_data[offset..offset + 4].try_into().unwrap()) as usize;
-  offset += 4;
-
-  if offset + ciphertext_len > file_data.len() {
-    return Err("truncated vault ciphertext".to_string());
-  }
-  let ciphertext = &file_data[offset..offset + ciphertext_len];
-
-  let argon2 = Argon2::default();
-  let password_hash = argon2
-    .hash_password(vault_password().as_bytes(), &salt)
-    .map_err(|e| format!("Argon2 key derivation failed: {e}"))?;
-  let hash_value = password_hash.hash.unwrap();
-  let hash_bytes = hash_value.as_bytes();
-  let key_bytes: [u8; 32] = hash_bytes[..32]
-    .try_into()
-    .map_err(|_| "Invalid key length")?;
-  let key = Key::<Aes256Gcm>::from(key_bytes);
-  let cipher = Aes256Gcm::new(&key);
-  cipher
-    .decrypt(&nonce, ciphertext)
-    .map_err(|_| "Decryption failed".to_string())
+  crate::vault::decrypt(VAULT_HEADER, 2, file_data)
 }
 
 fn vault_file() -> PathBuf {
   crate::app_dirs::settings_dir().join("ai_keys.dat")
 }
 
-fn load_records() -> Vec<AiKeyRecord> {
+fn load_records() -> Result<Vec<AiKeyRecord>, String> {
   let file = vault_file();
   if !file.exists() {
-    return Vec::new();
+    return Ok(Vec::new());
   }
-  let Ok(data) = fs::read(&file) else {
-    return Vec::new();
-  };
-  decrypt_payload(&data)
-    .and_then(|plain| {
-      serde_json::from_slice::<Vec<AiKeyRecord>>(&plain)
-        .map_err(|e| format!("Failed to parse vault: {e}"))
-    })
-    .unwrap_or_default()
+  let data = fs::read(&file).map_err(|e| format!("Failed to read vault: {e}"))?;
+  let plain = decrypt_payload(&data)?;
+  serde_json::from_slice::<Vec<AiKeyRecord>>(&plain)
+    .map_err(|e| format!("Failed to parse vault: {e}"))
 }
 
 fn persist_records(records: &[AiKeyRecord]) -> Result<(), String> {
@@ -287,8 +194,8 @@ fn persist_records(records: &[AiKeyRecord]) -> Result<(), String> {
     serde_json::to_vec(records).map_err(|e| format!("Failed to serialize vault: {e}"))?;
   let encrypted = encrypt_payload(&payload)?;
   let file = vault_file();
-  fs::write(&file, encrypted).map_err(|e| format!("Failed to write vault: {e}"))?;
-  crate::app_dirs::restrict_to_owner(&file);
+  crate::app_dirs::write_owner_only(&file, &encrypted)
+    .map_err(|e| format!("Failed to write vault: {e}"))?;
   Ok(())
 }
 
@@ -309,19 +216,19 @@ fn to_info(record: &AiKeyRecord) -> AiKeyInfo {
 }
 
 pub fn list_keys() -> Result<Vec<AiKeyInfo>, String> {
-  Ok(load_records().iter().map(to_info).collect())
+  Ok(load_records()?.iter().map(to_info).collect())
 }
 
 /// Crate-internal: returns the decrypted record (including the plaintext key)
 /// for the LLM clients. Never expose the result to the frontend.
 pub fn get_key(id: &str) -> Result<Option<AiKeyRecord>, String> {
-  Ok(load_records().into_iter().find(|r| r.id == id))
+  Ok(load_records()?.into_iter().find(|r| r.id == id))
 }
 
 /// Crate-internal: all decrypted records, used to pick a key when the chat
 /// call does not specify one.
 pub fn all_records() -> Vec<AiKeyRecord> {
-  load_records()
+  load_records().unwrap_or_default()
 }
 
 pub fn save_key(
@@ -366,7 +273,7 @@ pub fn save_key(
     ));
   }
 
-  let mut records = load_records();
+  let mut records = load_records()?;
   let now = now_iso();
   let record = if let Some(existing) = records.iter_mut().find(|r| r.name == effective_name) {
     existing.provider = provider_parsed.as_str().to_string();
@@ -393,7 +300,7 @@ pub fn save_key(
 }
 
 pub fn delete_key(id: &str) -> Result<(), String> {
-  let mut records = load_records();
+  let mut records = load_records()?;
   let before = records.len();
   records.retain(|r| r.id != id);
   if records.len() == before {
@@ -426,10 +333,7 @@ async fn probe(
   model: &str,
   endpoint_override: Option<&str>,
 ) -> Result<serde_json::Value, String> {
-  let client = reqwest::Client::builder()
-    .timeout(std::time::Duration::from_secs(10))
-    .build()
-    .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+  let client = &*AI_HTTP_CLIENT;
 
   let (ok, detail) = match provider {
     AiProvider::Anthropic => {
@@ -501,9 +405,8 @@ async fn probe(
     }
     AiProvider::Google => {
       let response = client
-        .get(format!(
-          "https://generativelanguage.googleapis.com/v1beta/models?key={key}"
-        ))
+        .get("https://generativelanguage.googleapis.com/v1beta/models")
+        .header("x-goog-api-key", key)
         .send()
         .await;
       probe_outcome(response)
@@ -592,10 +495,7 @@ async fn fetch_models(
   key: Option<&str>,
   endpoint_override: Option<&str>,
 ) -> Result<Vec<String>, String> {
-  let client = reqwest::Client::builder()
-    .timeout(std::time::Duration::from_secs(10))
-    .build()
-    .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+  let client = &*AI_HTTP_CLIENT;
   let clean_key = key.filter(|k| !k.trim().is_empty());
 
   let response = match provider {
@@ -615,9 +515,8 @@ async fn fetch_models(
         return Ok(Vec::new());
       };
       client
-        .get(format!(
-          "https://generativelanguage.googleapis.com/v1beta/models?key={k}"
-        ))
+        .get("https://generativelanguage.googleapis.com/v1beta/models")
+        .header("x-goog-api-key", k)
         .send()
         .await
     }
@@ -780,6 +679,8 @@ mod tests {
 
   #[test]
   fn vault_roundtrip_preserves_payload() {
+    let tmp = tempfile::tempdir().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(tmp.path().to_path_buf());
     let payload = b"{\"id\":\"abc\",\"provider\":\"openai\"}";
     let encrypted = encrypt_payload(payload).unwrap();
     assert_eq!(&encrypted[0..5], VAULT_HEADER);
@@ -789,6 +690,8 @@ mod tests {
 
   #[test]
   fn vault_rejects_bad_header_and_version() {
+    let tmp = tempfile::tempdir().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(tmp.path().to_path_buf());
     let mut data = encrypt_payload(b"x").unwrap();
     data[0] = b'X';
     assert!(decrypt_payload(&data).is_err());

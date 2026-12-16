@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import {
   type CanActivate,
   type ExecutionContext,
@@ -9,14 +8,8 @@ import {
 import { ConfigService } from "@nestjs/config";
 import type { Request } from "express";
 import * as jwt from "jsonwebtoken";
+import { safeEqual } from "./safe-equal.js";
 import type { UserContext } from "./user-context.interface.js";
-
-/** Constant-time string compare; false on length mismatch (no early return). */
-function safeEqual(a: string, b: string): boolean {
-  const ab = Buffer.from(a);
-  const bb = Buffer.from(b);
-  return ab.length === bb.length && timingSafeEqual(ab, bb);
-}
 
 type TeamScope = { ownerId: string; teamId: string; teamProfileLimit: number };
 
