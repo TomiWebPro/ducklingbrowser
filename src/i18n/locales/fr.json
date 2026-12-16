@@ -740,7 +740,34 @@
     "mcpToggleFailed": "Échec du basculement du serveur MCP",
     "openSettings": "Ouvrir les paramètres d'intégrations",
     "apiRunningOn": "En cours sur",
-    "apiExampleRequest": "Exemple de requête"
+    "apiExampleRequest": "Exemple de requête",
+    "externalMcp": {
+      "title": "Serveurs MCP externes (Plus d'outils pour votre agent)",
+      "description": "Connectez des serveurs MCP externes depuis vos outils installés, le répertoire ou des endpoints HTTP/stdio personnalisés.",
+      "addCustom": "Ajouter un MCP personnalisé",
+      "serverName": "Nom du serveur",
+      "transport": "Transport",
+      "url": "URL du serveur",
+      "headersOptional": "En-têtes (CLÉ=VALEUR par ligne, optionnel)",
+      "command": "Commande",
+      "args": "Arguments",
+      "envOptional": "Variables d'environnement (CLÉ=VALEUR par ligne, optionnel)",
+      "configuredLabel": "MCP externes connectés",
+      "toolsCount": "{{count}} outils",
+      "testTools": "Tester et récupérer les outils",
+      "discoveredLabel": "Détectés sur votre ordinateur",
+      "scanInstalled": "Scanner les configs",
+      "noneDiscovered": "Aucun serveur MCP externe supplémentaire trouvé dans les configurations locales Claude, Cursor, Windsurf, OpenCode ou Antigravity.",
+      "importedBadge": "Importé",
+      "import": "Importer",
+      "configureEnvTitle": "Configurer l'environnement {{name}}",
+      "directoryLabel": "Répertoire MCP populaire",
+      "installedBadge": "Ajouté",
+      "imported": "Serveur MCP {{name}} importé",
+      "installed": "Serveur MCP {{name}} ajouté",
+      "tested": "{{count}} outil(s) récupéré(s) depuis le serveur MCP",
+      "nameRequired": "Saisissez un nom de serveur"
+    }
   },
   "import": {
     "title": "Importer un profil",
@@ -1930,7 +1957,9 @@
     "llmUnknownProvider": "Fournisseur d'IA inconnu : {{provider}}",
     "llmEmptyMessages": "Les messages ne peuvent pas être vides",
     "llmRequestFailed": "La requête LLM a échoué : {{detail}}",
-    "llmRetryExhausted": "La requête LLM a échoué après plusieurs tentatives : {{detail}}"
+    "llmRetryExhausted": "La requête LLM a échoué après plusieurs tentatives : {{detail}}",
+    "externalMcpNotFound": "Serveur MCP externe introuvable",
+    "invalidInput": "Entrée invalide : {{detail}}"
   },
   "rail": {
     "profiles": "Profils",
@@ -2224,7 +2253,10 @@
     "modelsLiveFailed": "Impossible de charger les modèles — affichage des valeurs connues",
     "filterModels": "Filtrer les modèles",
     "filterNoMatch": "Aucun modèle correspondant",
-    "modelsNeedKey": "Saisissez d’abord une clé API — ce fournisseur ne liste les modèles que pour les requêtes authentifiées."
+    "modelsNeedKey": "Saisissez d’abord une clé API — ce fournisseur ne liste les modèles que pour les requêtes authentifiées.",
+    "pickModel": "Choisir un modèle",
+    "modelFilterPlaceholder": "Filtrer ou saisir un modèle personnalisé...",
+    "modelUpdated": "Modèle par défaut mis à jour vers {{model}}"
   },
   "agentChat": {
     "title": "Agent IA",
@@ -2253,7 +2285,12 @@
     "confirmAndContinueHint": "Approve all pending actions and let the agent continue with the results",
     "cancelRun": "Stop",
     "executedOk": "Executed {{count}} approved action(s)",
-    "renamePlaceholder": "Chat name"
+    "renamePlaceholder": "Chat name",
+    "useCustomModel": "Utiliser \"{{model}}\"",
+    "unlockAllPermissions": "Débloquer toutes les permissions",
+    "unlockAllHint": "Autorise la configuration complète, la rédaction de prompts planifiés, les sous-agents récursifs et les outils MCP externes sans confirmation.",
+    "unlockAllActive": "Toutes les permissions débloquées : configuration, tâches planifiées, MCP externes et sous-agents récursifs (jusqu'à {{depth}} niveaux) s'exécutent automatiquement.",
+    "unlockAllCliActive": "Lancé avec --unlock-all-permissions : permissions complètes et sous-agents récursifs (jusqu'à {{depth}} niveaux) activés pour cette session."
   },
   "changeCard": {
     "sectionTitle": "Modifications proposées",

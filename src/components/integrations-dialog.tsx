@@ -33,6 +33,7 @@ import { useBrowserTerms } from "@/hooks/use-browser-terms";
 import { translateBackendError } from "@/lib/backend-errors";
 import { showErrorToast, showSuccessToast } from "@/lib/toast-utils";
 import { cn } from "@/lib/utils";
+import { ExternalMcpPanel } from "./external-mcp-panel";
 import { CopyToClipboard } from "./ui/copy-to-clipboard";
 
 interface AppSettings {
@@ -652,6 +653,8 @@ export function IntegrationsDialog({
                         })}
                       </div>
                     </div>
+
+                    <ExternalMcpPanel isOpen={isOpen} />
                   </>
                 )}
               </AnimatedTabsContent>

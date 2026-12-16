@@ -127,6 +127,10 @@ pub struct AppSettings {
   /// Used when no per-identity override comes from the backend.
   #[serde(default = "default_automation_requests_per_hour")]
   pub automation_requests_per_hour: u64,
+  /// When true, in-app AI agents unlock all app configuration, task/prompt
+  /// authoring, external MCP tools, and recursive sub-agent calls without prompts.
+  #[serde(default)]
+  pub agent_unlock_all_permissions: bool,
 }
 
 fn default_max_concurrent_launches() -> usize {
@@ -186,6 +190,7 @@ impl Default for AppSettings {
       llm_requests_per_hour: default_llm_requests_per_hour(),
       max_concurrent_launches: default_max_concurrent_launches(),
       automation_requests_per_hour: default_automation_requests_per_hour(),
+      agent_unlock_all_permissions: false,
     }
   }
 }
@@ -897,6 +902,7 @@ mod tests {
       llm_requests_per_hour: default_llm_requests_per_hour(),
       max_concurrent_launches: default_max_concurrent_launches(),
       automation_requests_per_hour: default_automation_requests_per_hour(),
+      agent_unlock_all_permissions: false,
     };
 
     let save_result = manager.save_settings(&test_settings);

@@ -618,5 +618,35 @@ test("llm_completion validates without network and REST quota returns 429 with R
       "MCP advertises llm_completion",
     );
     await app.invoke("stop_mcp_server");
+
+    const extCatalog = await app.invoke("external_mcp_catalog");
+    assert.ok(Array.isArray(extCatalog) && extCatalog.length > 0);
+    const extDiscovered = await app.invoke("external_mcp_discover");
+    assert.ok(Array.isArray(extDiscovered));
+    const extSaved = await app.invoke("external_mcp_save", {
+      input: {
+        name: "Test Ext MCP",
+        transport: "http",
+        url: "http://127.0.0.1:9/mcp",
+        enabled: true,
+      },
+    });
+    assert.equal(extSaved.name, "Test Ext MCP");
+    const extListed = await app.invoke("external_mcp_list");
+    assert.ok(extListed.some((s) => s.id === extSaved.id));
+    const extToggled = await app.invoke("external_mcp_set_enabled", {
+      id: extSaved.id,
+      enabled: false,
+    });
+    assert.equal(extToggled.enabled, false);
+    const extTested = await app.invoke("external_mcp_test", {
+      id: extSaved.id,
+    });
+    assert.ok(typeof extTested.lastError === "string");
+    await app.invokeError("external_mcp_import_discovered", {
+      sourceClient: "nonexistent",
+      name: "missing",
+    });
+    await app.invoke("external_mcp_delete", { id: extSaved.id });
   });
 });

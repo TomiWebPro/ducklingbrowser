@@ -523,8 +523,8 @@ impl McpServer {
     Ok(())
   }
 
-  pub fn get_tools(&self) -> Vec<McpTool> {
-    let mut tools = vec![
+  pub fn app_config_tools(&self) -> Vec<McpTool> {
+    vec![
       McpTool {
         name: "list_profiles".to_string(),
         description: "List all browser profiles".to_string(),
@@ -1810,7 +1810,7 @@ impl McpServer {
       },
       McpTool {
         name: "scheduler_save".to_string(),
-        description: "Create or update a scheduled task (pass full TaskDefinition camelCase object; omit id on create). Validation stays server-side.".to_string(),
+        description: "Create or update a scheduled task (pass full TaskDefinition camelCase object; omit or pass empty id on create). Key fields: id, name, description?, mode ('agent_browser'|'live_agent'|'macro'), profileId?, prompt?, keyId?, model?, maxSteps?, autoApprove?, enabled, schedule ({windowStart:'HH:MM',windowEnd:'HH:MM',timezone:'UTC',jitterMinutes:30,randomizeDaily:true}), steps.".to_string(),
         input_schema: serde_json::json!({
           "type": "object",
           "properties": {
@@ -2492,7 +2492,23 @@ impl McpServer {
           "required": []
         }),
       },
-    ];
+    ]
+  }
+
+  pub fn app_config_tool_specs(&self) -> Vec<crate::llm::ToolSpec> {
+    self
+      .app_config_tools()
+      .into_iter()
+      .map(|t| crate::llm::ToolSpec {
+        name: t.name,
+        description: t.description,
+        input_schema: t.input_schema,
+      })
+      .collect()
+  }
+
+  pub fn get_tools(&self) -> Vec<McpTool> {
+    let mut tools = self.app_config_tools();
     // Browser interaction tools come from the shared catalog so the MCP
     // server, the in-app agent, and scheduled runs can never drift apart.
     tools.extend(

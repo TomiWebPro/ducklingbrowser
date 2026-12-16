@@ -35,6 +35,8 @@ pub struct AgentSession {
   #[serde(default)]
   pub key_id: Option<String>,
   #[serde(default)]
+  pub model: Option<String>,
+  #[serde(default)]
   pub use_agent: Option<String>,
   #[serde(default)]
   pub profile_id: Option<String>,
@@ -129,6 +131,7 @@ impl AgentSessionStore {
       created_at: now.clone(),
       updated_at: now,
       key_id: None,
+      model: None,
       use_agent: None,
       profile_id: None,
       auto_approve: false,
@@ -168,6 +171,7 @@ impl AgentSessionStore {
     &self,
     id: &str,
     key_id: Option<String>,
+    model: Option<String>,
     use_agent: Option<String>,
     profile_id: Option<String>,
     auto_approve: Option<bool>,
@@ -178,6 +182,9 @@ impl AgentSessionStore {
     };
     if let Some(v) = key_id {
       session.key_id = none_if_empty(v);
+    }
+    if let Some(v) = model {
+      session.model = none_if_empty(v);
     }
     if let Some(v) = use_agent {
       session.use_agent = none_if_empty(v);
@@ -259,11 +266,12 @@ pub fn agent_session_delete(id: String) -> Result<(), String> {
 pub fn agent_session_set_config(
   id: String,
   key_id: Option<String>,
+  model: Option<String>,
   use_agent: Option<String>,
   profile_id: Option<String>,
   auto_approve: Option<bool>,
 ) -> Result<AgentSession, String> {
-  AgentSessionStore::instance().set_config(&id, key_id, use_agent, profile_id, auto_approve)
+  AgentSessionStore::instance().set_config(&id, key_id, model, use_agent, profile_id, auto_approve)
 }
 
 #[cfg(test)]
@@ -287,9 +295,17 @@ mod tests {
     assert_eq!(loaded.messages.len(), 1);
     assert_eq!(loaded.messages[0].role, "user");
     let configured = store
-      .set_config(&created.id, Some("k1".to_string()), None, None, Some(true))
+      .set_config(
+        &created.id,
+        Some("k1".to_string()),
+        Some("kimi-k2.5".to_string()),
+        None,
+        None,
+        Some(true),
+      )
       .unwrap();
     assert_eq!(configured.key_id.as_deref(), Some("k1"));
+    assert_eq!(configured.model.as_deref(), Some("kimi-k2.5"));
     assert!(configured.auto_approve);
     store.delete(&created.id).unwrap();
     assert!(store.get(&created.id).is_none());

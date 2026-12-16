@@ -309,6 +309,21 @@ pub fn delete_key(id: &str) -> Result<(), String> {
   persist_records(&records)
 }
 
+pub fn update_key_model(id: &str, model: &str) -> Result<AiKeyInfo, String> {
+  let trimmed = model.trim();
+  if trimmed.is_empty() {
+    return Err(invalid("model must not be empty"));
+  }
+  let mut records = load_records()?;
+  let Some(existing) = records.iter_mut().find(|r| r.id == id) else {
+    return Err(not_found(id));
+  };
+  existing.model = trimmed.to_string();
+  let info = to_info(existing);
+  persist_records(&records)?;
+  Ok(info)
+}
+
 /// Derive the models-list probe URL for OpenAI-compatible providers.
 /// A full `/chat/completions` override is mapped to `/models`; a `/v1` base
 /// gets `/models` appended; a bare host without a version path falls back
@@ -462,18 +477,78 @@ fn is_chat_model(id: &str) -> bool {
   !NON_CHAT_MODEL_HINTS.iter().any(|hint| lower.contains(hint))
 }
 
-/// Extract string ids from a JSON array of objects, optionally stripping a
-/// prefix (Google returns `models/<id>` in `name`).
-fn extract_ids(items: &[serde_json::Value], key: &str, strip_prefix: Option<&str>) -> Vec<String> {
+/// Extract string ids from a JSON array of objects, trying several keys.
+fn extract_ids_multi(
+  items: &[serde_json::Value],
+  keys: &[&str],
+  strip_prefix: Option<&str>,
+) -> Vec<String> {
   items
     .iter()
     .filter_map(|item| {
-      item.get(key)?.as_str().map(|s| match strip_prefix {
-        Some(prefix) => s.strip_prefix(prefix).unwrap_or(s).to_string(),
-        None => s.to_string(),
-      })
+      if let Some(s) = item.as_str() {
+        return Some(match strip_prefix {
+          Some(prefix) => s.strip_prefix(prefix).unwrap_or(s).to_string(),
+          None => s.to_string(),
+        });
+      }
+      for key in keys {
+        if let Some(s) = item.get(*key).and_then(|v| v.as_str()) {
+          return Some(match strip_prefix {
+            Some(prefix) => s.strip_prefix(prefix).unwrap_or(s).to_string(),
+            None => s.to_string(),
+          });
+        }
+      }
+      None
     })
     .collect()
+}
+
+/// Extract string ids from a JSON array of objects, optionally stripping a
+/// prefix (Google returns `models/<id>` in `name`).
+fn extract_ids(items: &[serde_json::Value], key: &str, strip_prefix: Option<&str>) -> Vec<String> {
+  extract_ids_multi(items, &[key], strip_prefix)
+}
+
+fn extract_compat_models(body: &serde_json::Value) -> Vec<String> {
+  if let Some(items) = body.get("data").and_then(|d| d.as_array()) {
+    return extract_ids_multi(items, &["id", "model", "name"], None);
+  }
+  if let Some(items) = body.get("models").and_then(|d| d.as_array()) {
+    return extract_ids_multi(items, &["id", "model", "name"], Some("models/"));
+  }
+  if let Some(items) = body.as_array() {
+    return extract_ids_multi(items, &["id", "model", "name"], None);
+  }
+  Vec::new()
+}
+
+async fn fetch_compat_url(
+  client: &reqwest::Client,
+  provider: AiProvider,
+  url: &str,
+  clean_key: Option<&str>,
+) -> Vec<String> {
+  let mut request = client.get(url);
+  if provider == AiProvider::Openrouter {
+    request = request
+      .header("HTTP-Referer", "https://ducklingbrowser.com")
+      .header("X-Title", "Duckling Browser");
+  }
+  if let Some(k) = clean_key {
+    request = request.bearer_auth(k);
+  }
+  let Ok(resp) = request.send().await else {
+    return Vec::new();
+  };
+  if !resp.status().is_success() {
+    return Vec::new();
+  }
+  let Ok(body) = resp.json::<serde_json::Value>().await else {
+    return Vec::new();
+  };
+  extract_compat_models(&body)
 }
 
 /// Deduplicate, drop non-chat and blank ids, and cap the suggestion count.
@@ -498,6 +573,39 @@ async fn fetch_models(
   let client = &*AI_HTTP_CLIENT;
   let clean_key = key.filter(|k| !k.trim().is_empty());
 
+  if matches!(
+    provider,
+    AiProvider::Openai
+      | AiProvider::Groq
+      | AiProvider::Xai
+      | AiProvider::Openrouter
+      | AiProvider::Opencode
+      | AiProvider::Custom
+  ) {
+    let base = match endpoint_override {
+      Some(o) => o.to_string(),
+      None => match provider.default_endpoint() {
+        Some(d) => d.to_string(),
+        // Custom without an endpoint has no catalog to query.
+        None => return Ok(Vec::new()),
+      },
+    };
+    let url = compat_models_url(Some(&base), &base);
+    let mut ids = fetch_compat_url(client, provider, &url, clean_key).await;
+    // OpenCode Go subscription endpoint is `/zen/go/v1`; if unoverridden and
+    // primary yields nothing (e.g. a general OpenCode Zen key), check `/zen/v1/models`.
+    if ids.is_empty() && provider == AiProvider::Opencode && endpoint_override.is_none() {
+      ids = fetch_compat_url(
+        client,
+        provider,
+        "https://opencode.ai/zen/v1/models",
+        clean_key,
+      )
+      .await;
+    }
+    return Ok(finalize_models(ids));
+  }
+
   let response = match provider {
     AiProvider::Anthropic => {
       let Some(k) = clean_key else {
@@ -520,32 +628,7 @@ async fn fetch_models(
         .send()
         .await
     }
-    AiProvider::Openai
-    | AiProvider::Groq
-    | AiProvider::Xai
-    | AiProvider::Openrouter
-    | AiProvider::Opencode
-    | AiProvider::Custom => {
-      let base = match endpoint_override {
-        Some(o) => o.to_string(),
-        None => match provider.default_endpoint() {
-          Some(d) => d.to_string(),
-          // Custom without an endpoint has no catalog to query.
-          None => return Ok(Vec::new()),
-        },
-      };
-      let url = compat_models_url(Some(&base), &base);
-      let mut request = client.get(url);
-      if provider == AiProvider::Openrouter {
-        request = request
-          .header("HTTP-Referer", "https://ducklingbrowser.com")
-          .header("X-Title", "Duckling Browser");
-      }
-      if let Some(k) = clean_key {
-        request = request.bearer_auth(k);
-      }
-      request.send().await
-    }
+    _ => unreachable!(),
   };
 
   let Ok(resp) = response else {
@@ -568,11 +651,7 @@ async fn fetch_models(
       .and_then(|d| d.as_array())
       .map(|items| extract_ids(items, "name", Some("models/")))
       .unwrap_or_default(),
-    _ => body
-      .get("data")
-      .and_then(|d| d.as_array())
-      .map(|items| extract_ids(items, "id", None))
-      .unwrap_or_default(),
+    _ => extract_compat_models(&body),
   };
   Ok(finalize_models(ids))
 }
@@ -596,6 +675,11 @@ pub fn ai_keys_save(
 #[tauri::command]
 pub fn ai_keys_delete(id: String) -> Result<(), String> {
   delete_key(&id)
+}
+
+#[tauri::command]
+pub fn ai_keys_update_model(id: String, model: String) -> Result<AiKeyInfo, String> {
+  update_key_model(&id, &model)
 }
 
 #[tauri::command]

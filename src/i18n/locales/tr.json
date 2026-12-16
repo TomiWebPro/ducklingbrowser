@@ -740,7 +740,34 @@
     "mcpToggleFailed": "MCP sunucusu açılıp kapatılamadı",
     "openSettings": "Entegrasyon Ayarlarını Aç",
     "apiRunningOn": "Çalıştığı adres",
-    "apiExampleRequest": "Örnek istek"
+    "apiExampleRequest": "Örnek istek",
+    "externalMcp": {
+      "title": "Harici MCP sunucuları (Ajanına daha fazla araç ver)",
+      "description": "Yüklü araçlardan, dizinden veya özel HTTP/stdio uç noktalarından harici MCP sunucuları bağlayın.",
+      "addCustom": "Özel MCP ekle",
+      "serverName": "Sunucu adı",
+      "transport": "Aktarım",
+      "url": "Sunucu URL'si",
+      "headersOptional": "Üstbilgiler (satır başına KEY=VALUE, isteğe bağlı)",
+      "command": "Komut",
+      "args": "Argümanlar",
+      "envOptional": "Ortam değişkenleri (satır başına KEY=VALUE, isteğe bağlı)",
+      "configuredLabel": "Bağlı harici MCP'ler",
+      "toolsCount": "{{count}} araç",
+      "testTools": "Test et ve araçları al",
+      "discoveredLabel": "Bilgisayarında algılananlar",
+      "scanInstalled": "Ayarları tara",
+      "noneDiscovered": "Yerel Claude, Cursor, Windsurf, OpenCode veya Antigravity yapılandırmalarında ek MCP sunucusu bulunamadı.",
+      "importedBadge": "İçe aktarıldı",
+      "import": "İçe aktar",
+      "configureEnvTitle": "{{name}} ortamını yapılandır",
+      "directoryLabel": "Popüler MCP dizini",
+      "installedBadge": "Eklendi",
+      "imported": "{{name}} MCP sunucusu içe aktarıldı",
+      "installed": "{{name}} MCP sunucusu eklendi",
+      "tested": "MCP sunucusundan {{count}} araç alındı",
+      "nameRequired": "Bir sunucu adı girin"
+    }
   },
   "import": {
     "title": "Profil İçe Aktar",
@@ -1930,7 +1957,9 @@
     "llmUnknownProvider": "Bilinmeyen yapay zeka sağlayıcısı: {{provider}}",
     "llmEmptyMessages": "Mesajlar boş olamaz",
     "llmRequestFailed": "LLM isteği başarısız oldu: {{detail}}",
-    "llmRetryExhausted": "Yeniden denemelerden sonra LLM isteği başarısız oldu: {{detail}}"
+    "llmRetryExhausted": "Yeniden denemelerden sonra LLM isteği başarısız oldu: {{detail}}",
+    "externalMcpNotFound": "Harici MCP sunucusu bulunamadı",
+    "invalidInput": "Geçersiz giriş: {{detail}}"
   },
   "rail": {
     "profiles": "Profiller",
@@ -2224,7 +2253,10 @@
     "modelsLiveFailed": "Modeller yüklenemedi — bilinen varsayılanlar gösteriliyor",
     "filterModels": "Modelleri filtrele",
     "filterNoMatch": "Eşleşen model yok",
-    "modelsNeedKey": "Önce bir API anahtarı girin — bu sağlayıcı modelleri yalnızca kimliği doğrulanmış isteklere listeler."
+    "modelsNeedKey": "Önce bir API anahtarı girin — bu sağlayıcı modelleri yalnızca kimliği doğrulanmış isteklere listeler.",
+    "pickModel": "Model seç",
+    "modelFilterPlaceholder": "Filtrele veya özel model gir...",
+    "modelUpdated": "Varsayılan model {{model}} olarak güncellendi"
   },
   "agentChat": {
     "title": "AI Ajanı",
@@ -2253,7 +2285,12 @@
     "confirmAndContinueHint": "Approve all pending actions and let the agent continue with the results",
     "cancelRun": "Stop",
     "executedOk": "Executed {{count}} approved action(s)",
-    "renamePlaceholder": "Chat name"
+    "renamePlaceholder": "Chat name",
+    "useCustomModel": "\"{{model}}\" kullan",
+    "unlockAllPermissions": "Tüm izinleri aç",
+    "unlockAllHint": "Onay istemeden tam uygulama yapılandırması, zamanlanmış görev istemi oluşturma, özyinelemeli alt ajanlar ve harici MCP araçlarına izin verin.",
+    "unlockAllActive": "Tüm izinler açık: uygulama ayarları, görev istemleri, harici MCP araçları ve özyinelemeli alt ajanlar (en fazla {{depth}} seviye) otomatik çalışır.",
+    "unlockAllCliActive": "--unlock-all-permissions ile başlatıldı: bu oturum için tüm izinler ve özyinelemeli alt ajanlar (en fazla {{depth}} seviye) etkin."
   },
   "changeCard": {
     "sectionTitle": "Önerilen değişiklikler",

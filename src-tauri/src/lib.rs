@@ -71,6 +71,7 @@ mod downloaded_browsers_registry;
 mod downloader;
 mod ephemeral_dirs;
 mod extension_manager;
+mod external_mcp;
 mod extraction;
 mod fingerprint_consistency;
 mod fingerprint_injector;
@@ -145,8 +146,14 @@ use downloaded_browsers_registry::{
   get_downloaded_browser_versions,
 };
 
-use ai_keys::{ai_keys_delete, ai_keys_list, ai_keys_models, ai_keys_save, ai_keys_test};
+use ai_keys::{
+  ai_keys_delete, ai_keys_list, ai_keys_models, ai_keys_save, ai_keys_test, ai_keys_update_model,
+};
 use ai_usage::{ai_usage_reset, ai_usage_stats};
+use external_mcp::{
+  external_mcp_catalog, external_mcp_delete, external_mcp_discover, external_mcp_import_discovered,
+  external_mcp_list, external_mcp_save, external_mcp_set_enabled, external_mcp_test,
+};
 use subscription_manager::{
   subscription_delete, subscription_entries, subscription_preview, subscription_refresh,
   subscription_save, subscriptions_list,
@@ -154,7 +161,8 @@ use subscription_manager::{
 
 use agent_engine::{
   agent_active_runs, agent_cancel_run, agent_chat, agent_chat_confirm,
-  agent_chat_confirm_and_continue, agent_chat_decline,
+  agent_chat_confirm_and_continue, agent_chat_decline, agent_permissions_status,
+  agent_set_unlock_all_permissions,
 };
 use agent_sessions::{
   agent_session_create, agent_session_delete, agent_session_get, agent_session_rename,
@@ -1588,6 +1596,20 @@ pub fn run_with_builder(
 ) {
   let args: Vec<String> = env::args().collect();
   let startup_url = args.iter().find(|arg| arg.starts_with("http")).cloned();
+  let cli_unlock = args.iter().any(|arg| {
+    let normalized = arg.trim().to_ascii_lowercase().replace('_', "-");
+    matches!(
+      normalized.as_str(),
+      "--unlock-all-permissions"
+        | "-unlock-all-permissions"
+        | "--unlock-all-permission"
+        | "-unlock-all-permission"
+    )
+  });
+  if cli_unlock {
+    log::warn!("Starting Duckling Browser with --unlock-all-permissions enabled");
+    agent_engine::set_cli_unlock_all_permissions(true);
+  }
 
   if let Some(url) = startup_url.clone() {
     log::info!("Found startup URL in command line");
@@ -2672,6 +2694,7 @@ pub fn run_with_builder(
       ai_keys_delete,
       ai_keys_test,
       ai_keys_models,
+      ai_keys_update_model,
       ai_usage_stats,
       ai_usage_reset,
       agent_chat,
@@ -2680,6 +2703,8 @@ pub fn run_with_builder(
       agent_chat_decline,
       agent_cancel_run,
       agent_active_runs,
+      agent_permissions_status,
+      agent_set_unlock_all_permissions,
       agent_tool_catalog,
       agent_sessions_list,
       agent_session_get,
@@ -2687,6 +2712,14 @@ pub fn run_with_builder(
       agent_session_rename,
       agent_session_delete,
       agent_session_set_config,
+      external_mcp_list,
+      external_mcp_save,
+      external_mcp_delete,
+      external_mcp_set_enabled,
+      external_mcp_test,
+      external_mcp_catalog,
+      external_mcp_discover,
+      external_mcp_import_discovered,
       subscriptions_list,
       subscription_entries,
       subscription_save,

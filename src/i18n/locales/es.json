@@ -740,7 +740,34 @@
     "mcpToggleFailed": "Error al alternar el servidor MCP",
     "openSettings": "Abrir configuración de integraciones",
     "apiRunningOn": "Ejecutándose en",
-    "apiExampleRequest": "Solicitud de ejemplo"
+    "apiExampleRequest": "Solicitud de ejemplo",
+    "externalMcp": {
+      "title": "Servidores MCP externos (Más herramientas para tu agente)",
+      "description": "Conecta servidores MCP externos desde herramientas instaladas, el directorio o endpoints HTTP/stdio personalizados.",
+      "addCustom": "Añadir MCP personalizado",
+      "serverName": "Nombre del servidor",
+      "transport": "Transporte",
+      "url": "URL del servidor",
+      "headersOptional": "Cabeceras (CLAVE=VALOR por línea, opcional)",
+      "command": "Comando",
+      "args": "Argumentos",
+      "envOptional": "Variables de entorno (CLAVE=VALOR por línea, opcional)",
+      "configuredLabel": "MCP externos conectados",
+      "toolsCount": "{{count}} herramientas",
+      "testTools": "Probar y obtener herramientas",
+      "discoveredLabel": "Detectados en tu equipo",
+      "scanInstalled": "Escanear configs",
+      "noneDiscovered": "No se encontraron servidores MCP externos adicionales en Claude, Cursor, Windsurf, OpenCode o Antigravity.",
+      "importedBadge": "Importado",
+      "import": "Importar",
+      "configureEnvTitle": "Configurar entorno de {{name}}",
+      "directoryLabel": "Directorio popular de MCP",
+      "installedBadge": "Añadido",
+      "imported": "Servidor MCP {{name}} importado",
+      "installed": "Servidor MCP {{name}} añadido",
+      "tested": "Se obtuvieron {{count}} herramienta(s) del servidor MCP",
+      "nameRequired": "Introduce un nombre de servidor"
+    }
   },
   "import": {
     "title": "Importar Perfil",
@@ -1930,7 +1957,9 @@
     "llmUnknownProvider": "Proveedor de IA desconocido: {{provider}}",
     "llmEmptyMessages": "Los mensajes no pueden estar vacíos",
     "llmRequestFailed": "La solicitud de LLM falló: {{detail}}",
-    "llmRetryExhausted": "La solicitud de LLM falló tras los reintentos: {{detail}}"
+    "llmRetryExhausted": "La solicitud de LLM falló tras los reintentos: {{detail}}",
+    "externalMcpNotFound": "Servidor MCP externo no encontrado",
+    "invalidInput": "Entrada no válida: {{detail}}"
   },
   "rail": {
     "profiles": "Perfiles",
@@ -2224,7 +2253,10 @@
     "modelsLiveFailed": "No se pudieron cargar los modelos — mostrando valores conocidos",
     "filterModels": "Filtrar modelos",
     "filterNoMatch": "Sin modelos coincidentes",
-    "modelsNeedKey": "Introduce primero una clave API — este proveedor solo muestra modelos con autenticación."
+    "modelsNeedKey": "Introduce primero una clave API — este proveedor solo muestra modelos con autenticación.",
+    "pickModel": "Elegir modelo",
+    "modelFilterPlaceholder": "Filtrar o escribir modelo personalizado...",
+    "modelUpdated": "Modelo predeterminado actualizado a {{model}}"
   },
   "agentChat": {
     "title": "Agente IA",
@@ -2253,7 +2285,12 @@
     "confirmAndContinueHint": "Approve all pending actions and let the agent continue with the results",
     "cancelRun": "Stop",
     "executedOk": "Executed {{count}} approved action(s)",
-    "renamePlaceholder": "Chat name"
+    "renamePlaceholder": "Chat name",
+    "useCustomModel": "Usar \"{{model}}\"",
+    "unlockAllPermissions": "Desbloquear todos los permisos",
+    "unlockAllHint": "Permite configuración completa de la app, creación de prompts programados, subagentes recursivos y herramientas MCP externas sin confirmación.",
+    "unlockAllActive": "Todos los permisos desbloqueados: configuración, programación de prompts, MCP externas y subagentes recursivos (hasta {{depth}} niveles) se ejecutan automáticamente.",
+    "unlockAllCliActive": "Iniciado con --unlock-all-permissions: permisos completos y subagentes recursivos (hasta {{depth}} niveles) habilitados para esta sesión."
   },
   "changeCard": {
     "sectionTitle": "Cambios propuestos",

@@ -12,6 +12,7 @@ import {
   LuPencil,
   LuPlus,
   LuRefreshCw,
+  LuShieldAlert,
   LuSquare,
   LuTrash2,
   LuX,
@@ -49,6 +50,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  type AgentPermissionsStatus,
   AI_PROVIDERS,
   type AiKeyInfo,
   type AiTab,
@@ -101,6 +103,7 @@ interface AgentSessionDetail {
   createdAt: string;
   updatedAt: string;
   keyId?: string | null;
+  model?: string | null;
   useAgent?: string | null;
   profileId?: string | null;
   autoApprove: boolean;
@@ -123,6 +126,10 @@ function SessionChatPanel({
   const { t } = useTranslation();
   const agents = useCliAgents(true);
   const [selectedKey, setSelectedKey] = useState<string>("");
+  const [selectedModel, setSelectedModel] = useState<string>("");
+  const [chatModels, setChatModels] = useState<string[]>([]);
+  const [chatModelsLoading, setChatModelsLoading] = useState(false);
+  const [chatModelFilter, setChatModelFilter] = useState("");
   const [useAgent, setUseAgent] = useState<string>("");
   const [messages, setMessages] = useState<ChatMessageView[]>([]);
   const [cards, setCards] = useState<ChangeCardData[]>([]);
@@ -130,11 +137,21 @@ function SessionChatPanel({
   const [running, setRunning] = useState(false);
   const [runId, setRunId] = useState<string>("");
   const [fullAuto, setFullAuto] = useState(false);
+  const [permissions, setPermissions] = useState<AgentPermissionsStatus | null>(
+    null,
+  );
   const [profiles, setProfiles] = useState<{ id: string; name: string }[]>([]);
   const [selectedProfileId, setSelectedProfileId] = useState<string>("");
   const [busyCards, setBusyCards] = useState<Set<string>>(new Set());
   const [bulkBusy, setBulkBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // Load current permission status (including CLI --unlock-all-permissions flag).
+  useEffect(() => {
+    invoke<AgentPermissionsStatus>("agent_permissions_status")
+      .then(setPermissions)
+      .catch(() => {});
+  }, []);
 
   // Load the persisted history + per-tab config so the user can leave this
   // tab and come back later without losing the conversation.
@@ -150,6 +167,7 @@ function SessionChatPanel({
           })),
         );
         if (session.keyId) setSelectedKey(session.keyId);
+        if (session.model) setSelectedModel(session.model);
         if (session.useAgent) setUseAgent(session.useAgent);
         if (session.profileId) setSelectedProfileId(session.profileId);
         setFullAuto(session.autoApprove);
@@ -165,6 +183,7 @@ function SessionChatPanel({
   const persistConfig = useCallback(
     (patch: {
       keyId?: string | null;
+      model?: string | null;
       useAgent?: string | null;
       profileId?: string | null;
       autoApprove?: boolean;
@@ -172,6 +191,7 @@ function SessionChatPanel({
       invoke("agent_session_set_config", {
         id: sessionId,
         keyId: patch.keyId,
+        model: patch.model,
         useAgent: patch.useAgent,
         profileId: patch.profileId,
         autoApprove: patch.autoApprove,
@@ -185,6 +205,41 @@ function SessionChatPanel({
       setSelectedKey(keys[0].id);
     }
   }, [keys, selectedKey]);
+
+  const activeKeyRecord = keys.find((k) => k.id === selectedKey);
+
+  const loadChatModels = useCallback(async (keyRec: AiKeyInfo | undefined) => {
+    if (!keyRec) {
+      setChatModels([]);
+      return;
+    }
+    const fallback = providerMeta(keyRec.provider)?.models ?? [];
+    setChatModels(
+      fallback.includes(keyRec.model) ? fallback : [keyRec.model, ...fallback],
+    );
+    setChatModelsLoading(true);
+    try {
+      const live = await invoke<string[]>("ai_keys_models", {
+        provider: keyRec.provider,
+        id: keyRec.id,
+      });
+      if (live.length > 0) {
+        setChatModels(
+          live.includes(keyRec.model) ? live : [keyRec.model, ...live],
+        );
+      }
+    } catch {
+      // Fall back to provider suggestions cleanly.
+    } finally {
+      setChatModelsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (useAgent || !activeKeyRecord) return;
+    setSelectedModel((prev) => prev || activeKeyRecord.model);
+    void loadChatModels(activeKeyRecord);
+  }, [activeKeyRecord, useAgent, loadChatModels]);
 
   // Profiles drive the per-profile automation toggle + model/agent pair.
   const [fullProfiles, setFullProfiles] = useState<
@@ -277,10 +332,40 @@ function SessionChatPanel({
       } else {
         setUseAgent("");
         setSelectedKey(v);
-        persistConfig({ keyId: v, useAgent: null });
+        const keyRec = keys.find((k) => k.id === v);
+        const nextModel = keyRec?.model ?? "";
+        setSelectedModel(nextModel);
+        persistConfig({ keyId: v, model: nextModel, useAgent: null });
       }
     },
+    [keys, persistConfig],
+  );
+
+  const handleSessionModelPick = useCallback(
+    (m: string) => {
+      setSelectedModel(m);
+      persistConfig({ model: m });
+    },
     [persistConfig],
+  );
+
+  const handleUnlockAllChange = useCallback(
+    async (checked: boolean) => {
+      try {
+        const next = await invoke<AgentPermissionsStatus>(
+          "agent_set_unlock_all_permissions",
+          { enabled: checked },
+        );
+        setPermissions(next);
+        if (next.effectiveUnlocked) {
+          setFullAuto(true);
+          persistConfig({ autoApprove: true });
+        }
+      } catch (e) {
+        showErrorToast(translateBackendError(t, e));
+      }
+    },
+    [persistConfig, t],
   );
 
   useEffect(() => {
@@ -289,6 +374,9 @@ function SessionChatPanel({
       el.scrollTop = el.scrollHeight;
     }
   });
+
+  const effectiveAuto = fullAuto || Boolean(permissions?.effectiveUnlocked);
+  const activeModel = selectedModel.trim() || activeKeyRecord?.model || "";
 
   const send = async () => {
     const message = input.trim();
@@ -304,10 +392,10 @@ function SessionChatPanel({
     try {
       const result = await invoke<AgentChatResult>("agent_chat", {
         keyId: useAgent ? null : selectedKey || null,
-        model: null,
+        model: useAgent ? null : activeModel || null,
         message,
         useAgent: useAgent || null,
-        autoApprove: fullAuto,
+        autoApprove: effectiveAuto,
         profileId: selectedProfileId || null,
         sessionId,
       });
@@ -428,9 +516,9 @@ function SessionChatPanel({
           cardIds: cards.map((c) => c.id),
           sessionId,
           keyId: useAgent ? null : selectedKey || null,
-          model: null,
+          model: useAgent ? null : activeModel || null,
           useAgent: useAgent || null,
-          autoApprove: fullAuto,
+          autoApprove: effectiveAuto,
           profileId: selectedProfileId || null,
           followUp: null,
         },
@@ -493,7 +581,7 @@ function SessionChatPanel({
             handleModelChange(v);
           }}
         >
-          <SelectTrigger className="w-52">
+          <SelectTrigger className="w-44">
             <SelectValue placeholder={t("agentChat.pickModel")} />
           </SelectTrigger>
           <SelectContent>
@@ -514,6 +602,101 @@ function SessionChatPanel({
             ))}
           </SelectContent>
         </Select>
+        {!useAgent && activeKeyRecord && (
+          <div className="flex items-center gap-1">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-9 max-w-44 justify-between gap-1 font-mono text-xs"
+                  title={activeModel || t("aiKeys.model")}
+                >
+                  <span className="truncate">
+                    {activeModel || t("aiKeys.pickModel")}
+                  </span>
+                  <LuChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent className="w-64 p-1.5">
+                <div className="mb-1 flex items-center gap-1">
+                  <Input
+                    value={chatModelFilter}
+                    onChange={(e) => setChatModelFilter(e.target.value)}
+                    placeholder={t("aiKeys.modelFilterPlaceholder")}
+                    className="h-7 flex-1 text-xs"
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === "Enter" && chatModelFilter.trim()) {
+                        handleSessionModelPick(chatModelFilter.trim());
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-7 shrink-0"
+                    disabled={chatModelsLoading}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void loadChatModels(activeKeyRecord);
+                    }}
+                    title={t("aiKeys.refreshModels")}
+                    aria-label={t("aiKeys.refreshModels")}
+                  >
+                    <LuRefreshCw
+                      className={cn(
+                        "size-3.5",
+                        chatModelsLoading && "animate-spin",
+                      )}
+                    />
+                  </Button>
+                </div>
+                <div className="max-h-56 overflow-y-auto">
+                  {chatModelFilter.trim() &&
+                    !chatModels.includes(chatModelFilter.trim()) && (
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          handleSessionModelPick(chatModelFilter.trim());
+                          setChatModelFilter("");
+                        }}
+                      >
+                        <span className="truncate font-mono text-xs">
+                          {t("agentChat.useCustomModel", {
+                            model: chatModelFilter.trim(),
+                          })}
+                        </span>
+                      </DropdownMenuItem>
+                    )}
+                  {chatModels
+                    .filter((m) =>
+                      chatModelFilter.trim()
+                        ? m
+                            .toLowerCase()
+                            .includes(chatModelFilter.trim().toLowerCase())
+                        : true,
+                    )
+                    .map((m) => (
+                      <DropdownMenuItem
+                        key={m}
+                        onSelect={() => handleSessionModelPick(m)}
+                      >
+                        <span className="flex-1 truncate font-mono text-xs">
+                          {m}
+                        </span>
+                        {m === activeModel && (
+                          <LuCheck className="ml-2 size-3.5 shrink-0 text-primary" />
+                        )}
+                      </DropdownMenuItem>
+                    ))}
+                </div>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        )}
         <div
           className="flex items-center gap-1.5"
           title={
@@ -524,8 +707,12 @@ function SessionChatPanel({
         >
           <Checkbox
             id="agent-full-auto"
-            checked={fullAuto}
-            disabled={running || Boolean(useAgent)}
+            checked={effectiveAuto}
+            disabled={
+              running ||
+              Boolean(useAgent) ||
+              Boolean(permissions?.effectiveUnlocked)
+            }
             onCheckedChange={(checked) =>
               void handleFullAutoChange(Boolean(checked))
             }
@@ -535,6 +722,26 @@ function SessionChatPanel({
             className="cursor-pointer text-xs font-medium whitespace-nowrap"
           >
             {t("agentChat.fullAutomation")}
+          </Label>
+        </div>
+        <div
+          className="flex items-center gap-1.5"
+          title={t("agentChat.unlockAllHint")}
+        >
+          <Checkbox
+            id="agent-unlock-all"
+            checked={Boolean(permissions?.effectiveUnlocked)}
+            disabled={running || Boolean(permissions?.cliUnlocked)}
+            onCheckedChange={(checked) =>
+              void handleUnlockAllChange(Boolean(checked))
+            }
+          />
+          <Label
+            htmlFor="agent-unlock-all"
+            className="flex cursor-pointer items-center gap-1 text-xs font-medium whitespace-nowrap"
+          >
+            <LuShieldAlert className="size-3.5 text-warning" />
+            {t("agentChat.unlockAllPermissions")}
           </Label>
         </div>
         {running && runId && (
@@ -550,10 +757,23 @@ function SessionChatPanel({
         )}
       </div>
 
-      {fullAuto && !useAgent && (
-        <p className="shrink-0 rounded-md bg-warning/10 px-2 py-1 text-xs text-muted-foreground">
-          {t("agentChat.fullAutomationActive")}
+      {permissions?.effectiveUnlocked ? (
+        <p className="shrink-0 rounded-md bg-warning/15 px-2.5 py-1 text-xs text-foreground">
+          {permissions.cliUnlocked
+            ? t("agentChat.unlockAllCliActive", {
+                depth: permissions.maxSubagentDepth,
+              })
+            : t("agentChat.unlockAllActive", {
+                depth: permissions.maxSubagentDepth,
+              })}
         </p>
+      ) : (
+        fullAuto &&
+        !useAgent && (
+          <p className="shrink-0 rounded-md bg-warning/10 px-2 py-1 text-xs text-muted-foreground">
+            {t("agentChat.fullAutomationActive")}
+          </p>
+        )
       )}
 
       <div
@@ -807,6 +1027,10 @@ function EndpointsPanel({
     null | "key" | "fetch"
   >(null);
   const [modelFilter, setModelFilter] = useState("");
+  const [savedKeyModels, setSavedKeyModels] = useState<
+    Record<string, string[]>
+  >({});
+  const [savedModelsLoadingId, setSavedModelsLoadingId] = useState<string>("");
   const fetchSeq = useRef(0);
 
   const meta = providerMeta(provider);
@@ -886,6 +1110,61 @@ function EndpointsPanel({
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshModels]);
+
+  // Auto-fetch available models shortly after pasting/typing a key (e.g. OpenCode Go).
+  useEffect(() => {
+    const trimmed = keyValue.trim();
+    if (trimmed.length < 6) return;
+    if (meta?.showEndpoint && endpoint.trim() && validateEndpoint(endpoint)) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      void refreshModels(provider, endpoint, trimmed, false);
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [keyValue, provider, endpoint, meta?.showEndpoint, refreshModels]);
+
+  const fetchSavedKeyModels = async (k: AiKeyInfo) => {
+    setSavedModelsLoadingId(k.id);
+    try {
+      const live = await invoke<string[]>("ai_keys_models", {
+        provider: k.provider,
+        id: k.id,
+      });
+      const fallback = providerMeta(k.provider)?.models ?? [];
+      const merged =
+        live.length > 0
+          ? live
+          : fallback.includes(k.model)
+            ? fallback
+            : [k.model, ...fallback];
+      setSavedKeyModels((prev) => ({ ...prev, [k.id]: merged }));
+    } catch (e) {
+      showErrorToast(translateBackendError(t, e));
+    } finally {
+      setSavedModelsLoadingId("");
+    }
+  };
+
+  const handleUpdateSavedModel = async (k: AiKeyInfo, nextModel: string) => {
+    setBusyIds((prev) => new Set(prev).add(k.id));
+    try {
+      await invoke<AiKeyInfo>("ai_keys_update_model", {
+        id: k.id,
+        model: nextModel,
+      });
+      showSuccessToast(t("aiKeys.modelUpdated", { model: nextModel }));
+      await loadKeys();
+    } catch (e) {
+      showErrorToast(translateBackendError(t, e));
+    } finally {
+      setBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(k.id);
+        return next;
+      });
+    }
+  };
 
   const handleProviderChange = (value: string) => {
     setProvider(value);
@@ -1262,6 +1541,61 @@ function EndpointsPanel({
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
+                  <DropdownMenu
+                    onOpenChange={(open) => {
+                      if (open && !savedKeyModels[k.id]) {
+                        void fetchSavedKeyModels(k);
+                      }
+                    }}
+                  >
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 gap-1 text-xs"
+                        disabled={busyIds.has(k.id)}
+                      >
+                        <span className="max-w-28 truncate font-mono">
+                          {k.model}
+                        </span>
+                        <LuChevronDown className="size-3.5" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent className="max-h-60 w-60 overflow-y-auto p-1">
+                      <DropdownMenuItem
+                        onSelect={(e) => {
+                          e.preventDefault();
+                          void fetchSavedKeyModels(k);
+                        }}
+                      >
+                        <LuRefreshCw
+                          className={cn(
+                            "mr-2 size-3.5",
+                            savedModelsLoadingId === k.id && "animate-spin",
+                          )}
+                        />
+                        <span className="text-xs">
+                          {t("aiKeys.refreshModels")}
+                        </span>
+                      </DropdownMenuItem>
+                      {(
+                        savedKeyModels[k.id] ??
+                        providerMeta(k.provider)?.models ?? [k.model]
+                      ).map((m) => (
+                        <DropdownMenuItem
+                          key={m}
+                          onSelect={() => void handleUpdateSavedModel(k, m)}
+                        >
+                          <span className="flex-1 truncate font-mono text-xs">
+                            {m}
+                          </span>
+                          {m === k.model && (
+                            <LuCheck className="ml-2 size-3.5 shrink-0 text-primary" />
+                          )}
+                        </DropdownMenuItem>
+                      ))}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                   <Button
                     variant="ghost"
                     size="icon"

@@ -740,7 +740,34 @@
     "mcpToggleFailed": "Bật/tắt máy chủ MCP thất bại",
     "openSettings": "Mở cài đặt tích hợp",
     "apiRunningOn": "Đang chạy trên",
-    "apiExampleRequest": "Ví dụ yêu cầu"
+    "apiExampleRequest": "Ví dụ yêu cầu",
+    "externalMcp": {
+      "title": "Máy chủ MCP ngoài (Thêm công cụ cho Agent)",
+      "description": "Kết nối máy chủ MCP ngoài từ ứng dụng đã cài, danh mục phổ biến hoặc endpoint HTTP/stdio tùy chỉnh.",
+      "addCustom": "Thêm MCP tùy chỉnh",
+      "serverName": "Tên máy chủ",
+      "transport": "Giao thức",
+      "url": "URL máy chủ",
+      "headersOptional": "Headers (mỗi dòng KEY=VALUE, tùy chọn)",
+      "command": "Lệnh",
+      "args": "Tham số",
+      "envOptional": "Biến môi trường (mỗi dòng KEY=VALUE, tùy chọn)",
+      "configuredLabel": "MCP ngoài đã kết nối",
+      "toolsCount": "{{count}} công cụ",
+      "testTools": "Kiểm tra & tải công cụ",
+      "discoveredLabel": "Phát hiện trên máy của bạn",
+      "scanInstalled": "Quét cấu hình",
+      "noneDiscovered": "Không tìm thấy thêm máy chủ MCP ngoài nào trong cấu hình Claude, Cursor, Windsurf, OpenCode hoặc Antigravity.",
+      "importedBadge": "Đã nhập",
+      "import": "Nhập",
+      "configureEnvTitle": "Cấu hình môi trường {{name}}",
+      "directoryLabel": "Danh mục MCP phổ biến",
+      "installedBadge": "Đã thêm",
+      "imported": "Đã nhập máy chủ MCP {{name}}",
+      "installed": "Đã thêm máy chủ MCP {{name}}",
+      "tested": "Đã tải {{count}} công cụ từ máy chủ MCP",
+      "nameRequired": "Hãy nhập tên máy chủ"
+    }
   },
   "import": {
     "title": "Nhập profile",
@@ -1930,7 +1957,9 @@
     "llmUnknownProvider": "Nhà cung cấp AI không xác định: {{provider}}",
     "llmEmptyMessages": "Tin nhắn không được để trống",
     "llmRequestFailed": "Yêu cầu LLM thất bại: {{detail}}",
-    "llmRetryExhausted": "Yêu cầu LLM thất bại sau nhiều lần thử lại: {{detail}}"
+    "llmRetryExhausted": "Yêu cầu LLM thất bại sau nhiều lần thử lại: {{detail}}",
+    "externalMcpNotFound": "Không tìm thấy máy chủ MCP ngoài",
+    "invalidInput": "Dữ liệu không hợp lệ: {{detail}}"
   },
   "rail": {
     "profiles": "Profile",
@@ -2224,7 +2253,10 @@
     "modelsLiveFailed": "Không tải được mô hình — đang hiển thị các giá trị đã biết",
     "filterModels": "Lọc mô hình",
     "filterNoMatch": "Không có mô hình phù hợp",
-    "modelsNeedKey": "Hãy nhập API key trước — nhà cung cấp này chỉ liệt kê mô hình cho yêu cầu đã xác thực."
+    "modelsNeedKey": "Hãy nhập API key trước — nhà cung cấp này chỉ liệt kê mô hình cho yêu cầu đã xác thực.",
+    "pickModel": "Chọn mô hình",
+    "modelFilterPlaceholder": "Lọc hoặc nhập mô hình tùy chỉnh...",
+    "modelUpdated": "Đã cập nhật mô hình mặc định thành {{model}}"
   },
   "agentChat": {
     "title": "Tác nhân AI",
@@ -2253,7 +2285,12 @@
     "confirmAndContinueHint": "Approve all pending actions and let the agent continue with the results",
     "cancelRun": "Stop",
     "executedOk": "Executed {{count}} approved action(s)",
-    "renamePlaceholder": "Chat name"
+    "renamePlaceholder": "Chat name",
+    "useCustomModel": "Dùng \"{{model}}\"",
+    "unlockAllPermissions": "Mở khóa mọi quyền",
+    "unlockAllHint": "Cho phép cấu hình toàn app, tạo prompt tác vụ định kỳ, sub-agent đệ quy và công cụ MCP ngoài không cần hỏi xác nhận.",
+    "unlockAllActive": "Đã mở khóa mọi quyền: cấu hình app, lập lịch prompt, công cụ MCP ngoài và sub-agent đệ quy (tối đa {{depth}} cấp) tự động chạy.",
+    "unlockAllCliActive": "Đang chạy với --unlock-all-permissions: toàn quyền cấu hình, lập lịch prompt, MCP ngoài và sub-agent đệ quy (tối đa {{depth}} cấp) được bật cho phiên này."
   },
   "changeCard": {
     "sectionTitle": "Các thay đổi được đề xuất",

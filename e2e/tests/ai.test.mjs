@@ -33,6 +33,13 @@ test("AI key store CRUD through Tauri commands", async () => {
     await app.invoke("ai_keys_delete", { id: saved.id });
     const after = await app.invoke("ai_keys_list");
     assert.ok(!after.some((k) => k.id === saved.id));
+    const perms = await app.invoke("agent_permissions_status");
+    assert.equal(typeof perms.effectiveUnlocked, "boolean");
+    const unlocked = await app.invoke("agent_set_unlock_all_permissions", {
+      enabled: true,
+    });
+    assert.equal(unlocked.settingsUnlocked, true);
+    await app.invoke("agent_set_unlock_all_permissions", { enabled: false });
   });
 });
 
@@ -88,6 +95,12 @@ test("AI key store supports custom endpoints and opencode provider", async () =>
     });
     assert.equal(go.name, "OpenCode Go");
 
+    const updatedGo = await app.invoke("ai_keys_update_model", {
+      id: go.id,
+      model: "gpt-5",
+    });
+    assert.equal(updatedGo.model, "gpt-5");
+
     // Probing a saved id resolves the stored endpoint without erroring.
     const probed = await app.invoke("ai_keys_test", {
       provider: "custom",
@@ -125,6 +138,13 @@ test("AI key store supports custom endpoints and opencode provider", async () =>
     await app.invoke("ai_keys_delete", { id: custom.id });
     await app.invoke("ai_keys_delete", { id: oc.id });
     await app.invoke("ai_keys_delete", { id: go.id });
+    const perms = await app.invoke("agent_permissions_status");
+    assert.equal(typeof perms.effectiveUnlocked, "boolean");
+    const unlocked = await app.invoke("agent_set_unlock_all_permissions", {
+      enabled: true,
+    });
+    assert.equal(unlocked.settingsUnlocked, true);
+    await app.invoke("agent_set_unlock_all_permissions", { enabled: false });
   });
 });
 
@@ -151,6 +171,13 @@ test("AI key store validates input and probes reject bogus keys", async () => {
     });
     assert.equal(result.ok, false);
     assert.ok(result.detail.length > 0);
+    const perms = await app.invoke("agent_permissions_status");
+    assert.equal(typeof perms.effectiveUnlocked, "boolean");
+    const unlocked = await app.invoke("agent_set_unlock_all_permissions", {
+      enabled: true,
+    });
+    assert.equal(unlocked.settingsUnlocked, true);
+    await app.invoke("agent_set_unlock_all_permissions", { enabled: false });
   });
 });
 
@@ -187,6 +214,13 @@ test("agent chat requires a configured key and handles cards", async () => {
     });
     assert.deepEqual(confirmed.applied, []);
     assert.ok(confirmed.errors.length === 1);
+    const perms = await app.invoke("agent_permissions_status");
+    assert.equal(typeof perms.effectiveUnlocked, "boolean");
+    const unlocked = await app.invoke("agent_set_unlock_all_permissions", {
+      enabled: true,
+    });
+    assert.equal(unlocked.settingsUnlocked, true);
+    await app.invoke("agent_set_unlock_all_permissions", { enabled: false });
   });
 });
 
@@ -207,11 +241,13 @@ test("agent sessions persist tabs the user can return to", async () => {
     const configured = await app.invoke("agent_session_set_config", {
       id: created.id,
       keyId: null,
+      model: "kimi-k2.5",
       useAgent: null,
       profileId: null,
       autoApprove: true,
     });
     assert.equal(configured.autoApprove, true);
+    assert.equal(configured.model, "kimi-k2.5");
 
     const renamed = await app.invoke("agent_session_rename", {
       id: created.id,
@@ -229,6 +265,13 @@ test("agent sessions persist tabs the user can return to", async () => {
     await app.invoke("agent_session_delete", { id: created.id });
     const after = await app.invoke("agent_sessions_list");
     assert.ok(!after.some((s) => s.id === created.id));
+    const perms = await app.invoke("agent_permissions_status");
+    assert.equal(typeof perms.effectiveUnlocked, "boolean");
+    const unlocked = await app.invoke("agent_set_unlock_all_permissions", {
+      enabled: true,
+    });
+    assert.equal(unlocked.settingsUnlocked, true);
+    await app.invoke("agent_set_unlock_all_permissions", { enabled: false });
   });
 });
 
@@ -244,6 +287,13 @@ test("agent confirm-and-continue rejects unknown cards without running", async (
       profileId: null,
       followUp: null,
     });
+    const perms = await app.invoke("agent_permissions_status");
+    assert.equal(typeof perms.effectiveUnlocked, "boolean");
+    const unlocked = await app.invoke("agent_set_unlock_all_permissions", {
+      enabled: true,
+    });
+    assert.equal(unlocked.settingsUnlocked, true);
+    await app.invoke("agent_set_unlock_all_permissions", { enabled: false });
   });
 });
 test("agent run controls report active runs and cancel unknown ids", async () => {
@@ -264,5 +314,12 @@ test("agent run controls report active runs and cancel unknown ids", async () =>
           typeof t.name === "string" && t.inputSchema.properties.profile_id,
       ),
     );
+    const perms = await app.invoke("agent_permissions_status");
+    assert.equal(typeof perms.effectiveUnlocked, "boolean");
+    const unlocked = await app.invoke("agent_set_unlock_all_permissions", {
+      enabled: true,
+    });
+    assert.equal(unlocked.settingsUnlocked, true);
+    await app.invoke("agent_set_unlock_all_permissions", { enabled: false });
   });
 });

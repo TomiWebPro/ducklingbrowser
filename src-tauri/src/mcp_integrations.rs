@@ -1,5 +1,5 @@
 // MCP client integrations — installs/removes the duckling-browser MCP server in
-// 14 popular AI assistant clients. Ports the add-mcp registry to Rust.
+// 18 popular AI assistant clients. Ports the add-mcp registry to Rust.
 //
 // Claude Desktop is managed via Claude's local extensions bundle
 // (manifest.json + node bridge), since the desktop app supports only stdio
@@ -56,29 +56,37 @@ fn home() -> Option<PathBuf> {
 }
 
 #[cfg(target_os = "macos")]
-fn vscode_user_dir() -> Option<PathBuf> {
+fn app_user_dir(app_name: &str) -> Option<PathBuf> {
   home().map(|h| {
     h.join("Library")
       .join("Application Support")
-      .join("Code")
+      .join(app_name)
       .join("User")
   })
 }
 
 #[cfg(target_os = "windows")]
-fn vscode_user_dir() -> Option<PathBuf> {
+fn app_user_dir(app_name: &str) -> Option<PathBuf> {
   std::env::var("APPDATA")
     .ok()
-    .map(|a| PathBuf::from(a).join("Code").join("User"))
+    .map(|a| PathBuf::from(a).join(app_name).join("User"))
 }
 
 #[cfg(target_os = "linux")]
-fn vscode_user_dir() -> Option<PathBuf> {
+fn app_user_dir(app_name: &str) -> Option<PathBuf> {
   let base = std::env::var("XDG_CONFIG_HOME")
     .ok()
     .map(PathBuf::from)
     .or_else(|| home().map(|h| h.join(".config")))?;
-  Some(base.join("Code").join("User"))
+  Some(base.join(app_name).join("User"))
+}
+
+fn vscode_user_dir() -> Option<PathBuf> {
+  app_user_dir("Code")
+}
+
+fn trae_user_dir() -> Option<PathBuf> {
+  app_user_dir("Trae")
 }
 
 #[cfg(target_os = "macos")]
@@ -184,8 +192,22 @@ fn config_path_for(agent_id: &str) -> Option<PathBuf> {
         Some(json_path)
       }
     }
+    "kilo-code" => vscode_user_dir().map(|d| {
+      d.join("globalStorage")
+        .join("kilocode.kilo-code")
+        .join("settings")
+        .join("mcp_settings.json")
+    }),
     "opencode" => Some(h.join(".config").join("opencode").join("opencode.json")),
+    "roo-code" => vscode_user_dir().map(|d| {
+      d.join("globalStorage")
+        .join("rooveterinaryinc.roo-cline")
+        .join("settings")
+        .join("mcp_settings.json")
+    }),
+    "trae" => trae_user_dir().map(|d| d.join("mcp.json")),
     "vscode" => vscode_user_dir().map(|d| d.join("mcp.json")),
+    "windsurf" => Some(h.join(".codeium").join("windsurf").join("mcp_config.json")),
     "zed" => zed_config_dir().map(|d| d.join("settings.json")),
     _ => None,
   }
@@ -318,6 +340,34 @@ const AGENT_SPECS: &[AgentSpec] = &[
     config_key: "mcpServers",
     format: ConfigFormat::Json,
   },
+  AgentSpec {
+    id: "windsurf",
+    display_name: "Windsurf",
+    category: AgentCategory::Editor,
+    config_key: "mcpServers",
+    format: ConfigFormat::Json,
+  },
+  AgentSpec {
+    id: "trae",
+    display_name: "Trae",
+    category: AgentCategory::Editor,
+    config_key: "servers",
+    format: ConfigFormat::Json,
+  },
+  AgentSpec {
+    id: "roo-code",
+    display_name: "Roo Code",
+    category: AgentCategory::EditorExt,
+    config_key: "mcpServers",
+    format: ConfigFormat::Json,
+  },
+  AgentSpec {
+    id: "kilo-code",
+    display_name: "Kilo Code",
+    category: AgentCategory::EditorExt,
+    config_key: "mcpServers",
+    format: ConfigFormat::Json,
+  },
 ];
 
 fn spec_for(agent_id: &str) -> Option<&'static AgentSpec> {
@@ -352,7 +402,15 @@ fn detect_agent_directory(agent_id: &str) -> bool {
     "goose" => goose_config_path().is_some_and(|p| p.exists()),
     "mcporter" => h.join(".mcporter").exists(),
     "opencode" => h.join(".config").join("opencode").exists(),
+    "kilo-code" => config_path_for("kilo-code")
+      .and_then(|p| p.parent().map(|d| d.exists()))
+      .unwrap_or(false),
+    "roo-code" => config_path_for("roo-code")
+      .and_then(|p| p.parent().map(|d| d.exists()))
+      .unwrap_or(false),
+    "trae" => trae_user_dir().is_some_and(|d| d.exists()),
     "vscode" => vscode_user_dir().is_some_and(|d| d.exists()),
+    "windsurf" => h.join(".codeium").join("windsurf").exists(),
     "zed" => zed_config_dir().is_some_and(|d| d.exists()),
     _ => false,
   }
@@ -366,11 +424,16 @@ fn transform_remote_config(agent_id: &str, url: &str) -> serde_json::Value {
   match agent_id {
     "zed" => json!({ "source": "custom", "type": "http", "url": url }),
     "opencode" => json!({ "type": "remote", "url": url, "enabled": true }),
-    "antigravity" => json!({ "serverUrl": url }),
+    "antigravity" | "windsurf" => json!({ "serverUrl": url }),
     "cursor" => json!({ "url": url }),
     "cline" | "cline-cli" => json!({
       "url": url,
       "type": "streamableHttp",
+      "disabled": false,
+    }),
+    "roo-code" | "kilo-code" => json!({
+      "url": url,
+      "type": "streamable-http",
       "disabled": false,
     }),
     "codex" => json!({ "type": "http", "url": url }),
@@ -384,7 +447,7 @@ fn transform_remote_config(agent_id: &str, url: &str) -> serde_json::Value {
       "enabled": true,
       "timeout": 300,
     }),
-    "vscode" => json!({ "type": "http", "url": url }),
+    "vscode" | "trae" => json!({ "type": "http", "url": url }),
     // claude-code, claude-desktop, gemini-cli, mcporter — passthrough
     _ => json!({ "type": "http", "url": url }),
   }

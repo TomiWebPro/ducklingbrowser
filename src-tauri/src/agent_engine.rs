@@ -12,9 +12,80 @@ use crate::ai_keys::{all_records, get_key, AiProvider};
 use crate::llm::{ChatMessage, ChatUsage, LlmClient, ToolSpec};
 
 const MAX_TOOL_ITERATIONS: usize = 20;
+const MAX_SUBAGENT_DEPTH: u8 = 3;
 const DELEGATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 /// Cap on inline screenshot bytes forwarded to the model per turn.
 const MAX_INLINE_IMAGE_CHARS: usize = 280_000;
+
+static CLI_UNLOCK_ALL_PERMISSIONS: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone)]
+struct SubagentContext {
+  depth: u8,
+  key_id: String,
+  model: String,
+  auto_approve: bool,
+  profile_id: Option<String>,
+}
+
+tokio::task_local! {
+  static SUBAGENT_CTX: SubagentContext;
+}
+
+pub fn set_cli_unlock_all_permissions(enabled: bool) {
+  CLI_UNLOCK_ALL_PERMISSIONS.store(enabled, Ordering::SeqCst);
+}
+
+pub fn cli_unlock_all_permissions() -> bool {
+  CLI_UNLOCK_ALL_PERMISSIONS.load(Ordering::SeqCst)
+    || std::env::var("DUCKLING_UNLOCK_ALL_PERMISSIONS")
+      .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+}
+
+pub fn is_unlock_all_permissions() -> bool {
+  cli_unlock_all_permissions()
+    || crate::settings_manager::SettingsManager::instance()
+      .load_settings()
+      .map(|s| s.agent_unlock_all_permissions)
+      .unwrap_or(false)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentPermissionsStatus {
+  pub cli_unlocked: bool,
+  pub settings_unlocked: bool,
+  pub effective_unlocked: bool,
+  pub max_subagent_depth: u8,
+}
+
+#[tauri::command]
+pub fn agent_permissions_status() -> AgentPermissionsStatus {
+  let cli_unlocked = cli_unlock_all_permissions();
+  let settings_unlocked = crate::settings_manager::SettingsManager::instance()
+    .load_settings()
+    .map(|s| s.agent_unlock_all_permissions)
+    .unwrap_or(false);
+  AgentPermissionsStatus {
+    cli_unlocked,
+    settings_unlocked,
+    effective_unlocked: cli_unlocked || settings_unlocked,
+    max_subagent_depth: MAX_SUBAGENT_DEPTH,
+  }
+}
+
+#[tauri::command]
+pub fn agent_set_unlock_all_permissions(enabled: bool) -> Result<AgentPermissionsStatus, String> {
+  let mgr = crate::settings_manager::SettingsManager::instance();
+  let mut settings = mgr
+    .load_settings()
+    .map_err(|e| agent_error(&format!("Failed to load settings: {e}")))?;
+  settings.agent_unlock_all_permissions = enabled;
+  mgr
+    .save_settings(&settings)
+    .map_err(|e| agent_error(&format!("Failed to save settings: {e}")))?;
+  Ok(agent_permissions_status())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -306,29 +377,72 @@ fn is_read_only_tool(name: &str) -> bool {
       | "get_proxy"
       | "list_tags"
       | "get_vpn_status"
+      | "list_vpn_configs"
+      | "get_vpn_config"
+      | "list_active_vpn_connections"
+      | "check_vpn_validity"
+      | "check_proxy_validity"
       | "list_extensions"
       | "list_extension_groups"
+      | "get_extension_group_for_profile"
       | "list_proxy_pools"
       | "get_dns_blocklist_status"
+      | "get_dns_blocklist_cache_status"
+      | "get_custom_dns_config"
       | "get_profile_fingerprint"
+      | "check_profile_fingerprint_consistency"
+      | "get_app_settings"
+      | "get_table_sorting"
+      | "scheduler_list"
+      | "scheduler_get"
+      | "ai_keys_list"
+      | "ai_keys_models_get"
+      | "subscription_list"
+      | "subscription_entries"
+      | "browser_versions_list"
+      | "traffic_get_all_snapshots"
+      | "traffic_get_profile_snapshot"
+      | "get_sync_sessions"
+      | "get_api_server_status"
+      | "get_mcp_server_status"
+      | "list_mcp_agents"
+      | "default_browser_check"
+      | "logs_read"
+      | "read_profile_cookies"
+      | "get_profile_cookie_stats"
       | "llm_completion"
+      | "get_agent_permissions"
   ) || crate::browser_tools::is_read_only_browser_tool(name)
 }
 
 fn card_kind_for(name: &str) -> &'static str {
   match name {
     "navigate" => "navigate",
-    "run_profile" => "run_browser",
+    "run_profile" | "batch_run_profiles" => "run_browser",
     "update_profile"
     | "create_profile"
     | "delete_profile"
+    | "clone_profile"
     | "import_browser_profiles"
     | "update_profile_fingerprint"
+    | "match_profile_fingerprint_to_exit"
     | "update_profile_proxy_bypass_rules"
     | "update_profile_dns_blocklist"
     | "assign_extension_group_to_profile" => "profile_update",
-    "update_proxy" | "create_proxy" | "delete_proxy" | "import_proxies" | "import_vpn"
-    | "create_proxy_pool" | "update_proxy_pool" | "delete_proxy_pool" => "proxy",
+    "update_proxy"
+    | "create_proxy"
+    | "delete_proxy"
+    | "import_proxies"
+    | "import_vpn"
+    | "import_vpn_config"
+    | "delete_vpn_config"
+    | "connect_vpn"
+    | "disconnect_vpn"
+    | "create_proxy_pool"
+    | "update_proxy_pool"
+    | "delete_proxy_pool"
+    | "assign_profiles_to_pool"
+    | "rotate_profile_proxy" => "proxy",
     _ => "custom",
   }
 }
@@ -395,130 +509,132 @@ fn tool_schema(name: &str, description: &str, properties: serde_json::Value) -> 
   }
 }
 
-/// The tool registry the agent can call: profile/config tools plus every
-/// browser-interaction tool from the shared catalog
-/// (`browser_tools::browser_tools`, the same list the MCP server exposes).
+/// The tool registry the agent can call: every browser tool, full app
+/// configuration/scheduler/AI/MCP tools, agent-native recursive/prompt tools,
+/// and all enabled external MCP server tools.
 fn agent_tools() -> Vec<ToolSpec> {
-  let mut tools = vec![
-    tool_schema(
-      "list_profiles",
-      "List all browser profiles",
-      serde_json::json!({}),
-    ),
-    tool_schema(
-      "get_profile",
-      "Get details of a specific browser profile",
-      serde_json::json!({
-        "profile_id": { "type": "string", "description": "The UUID of the profile" }
-      }),
-    ),
-    tool_schema(
-      "get_profile_status",
-      "Get the running status of a profile",
-      serde_json::json!({
-        "profile_id": { "type": "string", "description": "The UUID of the profile" }
-      }),
-    ),
-    tool_schema(
-      "list_proxies",
-      "List all stored proxies",
-      serde_json::json!({}),
-    ),
-    tool_schema(
-      "list_groups",
-      "List all profile groups",
-      serde_json::json!({}),
-    ),
-    tool_schema(
-      "run_profile",
-      "Launch a browser profile with an optional URL (requires confirmation)",
-      serde_json::json!({
-        "profile_id": { "type": "string", "description": "The UUID of the profile to launch" },
-        "url": { "type": "string", "description": "Optional URL to open" },
-        "headless": { "type": "boolean", "description": "Run headless" }
-      }),
-    ),
-    tool_schema(
-      "kill_profile",
-      "Stop a running browser profile (requires confirmation)",
-      serde_json::json!({
-        "profile_id": { "type": "string", "description": "The UUID of the profile to stop" }
-      }),
-    ),
-    tool_schema(
-      "update_profile",
-      "Update profile settings such as name or fingerprint properties (requires confirmation)",
-      serde_json::json!({
-        "profile_id": { "type": "string", "description": "The UUID of the profile" }
-      }),
-    ),
-  ];
-  tools.extend(
-    crate::browser_tools::browser_tools()
-      .into_iter()
-      .map(|t| ToolSpec {
-        name: t.name,
-        description: t.description,
-        input_schema: t.input_schema,
-      }),
-  );
+  let mut tools = Vec::new();
+  let mut seen = std::collections::HashSet::new();
+
+  let mut push_unique = |spec: ToolSpec| {
+    if seen.insert(spec.name.clone()) {
+      tools.push(spec);
+    }
+  };
+
+  for t in crate::browser_tools::browser_tools() {
+    push_unique(ToolSpec {
+      name: t.name,
+      description: t.description,
+      input_schema: t.input_schema,
+    });
+  }
+
+  push_unique(tool_schema(
+    "get_agent_permissions",
+    "Inspect current agent permissions (unlock-all-permissions mode, subagent recursion depth, and connected external MCP servers).",
+    serde_json::json!({}),
+  ));
+
+  push_unique(ToolSpec {
+    name: "write_scheduled_task_prompt".to_string(),
+    description: "Create or update a scheduled AI task with a custom prompt and daily schedule window. Ideal for writing automated recurring prompts.".to_string(),
+    input_schema: serde_json::json!({
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "description": "Optional existing task ID to update; omit to create a new task" },
+        "name": { "type": "string", "description": "Task name" },
+        "prompt": { "type": "string", "description": "AI instruction prompt executed when the task runs" },
+        "mode": { "type": "string", "enum": ["agent_browser", "live_agent"], "description": "Execution mode (default: agent_browser)" },
+        "profile_id": { "type": "string", "description": "Target profile UUID (required for agent_browser)" },
+        "key_id": { "type": "string", "description": "Optional saved AI key ID" },
+        "model": { "type": "string", "description": "Optional model override" },
+        "window_start": { "type": "string", "description": "Window start HH:MM (default 09:00)" },
+        "window_end": { "type": "string", "description": "Window end HH:MM (default 18:00)" },
+        "timezone": { "type": "string", "description": "IANA timezone (default UTC)" },
+        "max_steps": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "auto_approve": { "type": "boolean" },
+        "enabled": { "type": "boolean" }
+      },
+      "required": ["name", "prompt"]
+    }),
+  });
+
+  push_unique(ToolSpec {
+    name: "run_subagent_task".to_string(),
+    description: "Spawn a recursive sub-agent to execute a sub-goal autonomously using all available tools and return its findings (depth-bounded up to 3 levels).".to_string(),
+    input_schema: serde_json::json!({
+      "type": "object",
+      "properties": {
+        "goal": { "type": "string", "description": "Clear sub-task objective and expected output" },
+        "profile_id": { "type": "string", "description": "Optional target browser profile UUID" },
+        "model": { "type": "string", "description": "Optional model override for this sub-agent" },
+        "max_steps": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Max iterations (default 10)" }
+      },
+      "required": ["goal"]
+    }),
+  });
+
+  for t in crate::mcp_server::McpServer::instance().app_config_tool_specs() {
+    push_unique(t);
+  }
+
+  for t in crate::external_mcp::agent_external_tools() {
+    push_unique(t);
+  }
+
   tools
+}
+
+fn compact_tool_registry(tools: &[ToolSpec]) -> String {
+  let registry: Vec<serde_json::Value> = tools
+    .iter()
+    .map(|t| {
+      serde_json::json!({
+        "name": t.name,
+        "description": t.description,
+        "input_schema": t.input_schema
+      })
+    })
+    .collect();
+  serde_json::to_string(&registry).unwrap_or_default()
 }
 
 fn system_prompt() -> String {
   let tools = agent_tools();
-  let registry: Vec<serde_json::Value> = tools
-    .iter()
-    .map(|t| {
-      serde_json::json!({
-        "name": t.name,
-        "description": t.description,
-        "input_schema": t.input_schema
-      })
-    })
-    .collect();
+  let registry = compact_tool_registry(&tools);
   format!(
     "You are Duckling Agent, an assistant that controls the Duckling Browser desktop application on behalf of the user.\n\n\
-     You can use these tools. The `input_schema` documents the JSON arguments for each tool:\n\n\
-     {}\n\n\
+     You have full access to browser automation, app configuration (profiles, fingerprints, proxies, proxy pools, VPN, DNS blocklists, extensions, settings, AI keys/models), scheduled task & prompt authoring (`write_scheduled_task_prompt`, `scheduler_save`), recursive sub-agents (`run_subagent_task`), and connected external MCP tools (`ext_*`).\n\n\
+     Tools:\n{}\n\n\
      PROTOCOL\n\
-     - Call tools natively via function calling when available. Otherwise, when you want to inspect something (list profiles, read pages, take screenshots), emit a single JSON object on its own line: {{\"tool\": \"<name>\", \"args\": {{...}}}}. The result will be fed back to you.\n\
-     - To LINE UP MULTIPLE dependent or independent actions in one turn, emit {{\"tools\": [{{\"tool\": \"<name>\", \"args\": {{...}}}}, ...]}} instead of a single tool call. All entries run in order and every result is fed back together, so prefer this for multi-step jobs (navigate, then read, then click, then extract).\n\
-     - Actions that change the browser state (navigate, click, type, run/stop profiles, evaluate JavaScript, update profiles) will NOT be executed immediately. They are recorded as change requests the user must confirm. You will receive the card id of each recorded action.\n\
-     - IMPORTANT: reads issued AFTER an unconfirmed write still see the OLD page, because the write has not run yet. Plan the full chain (e.g. navigate -> get_interactive_elements -> click_by_index -> extract_article) and keep proposing steps; the user confirms the whole plan at once with Confirm All or Confirm & Continue, and the results flow back into the next turn.\n\
-     - For search jobs (recent news, Iran headlines, Reddit threads): navigate to a search/news URL first, then extract_article or get_page_content, then summarize what you observed.\n\
-     - When you have finished, emit: {{\"reply\": \"<your final answer to the user>\"}}. The reply should be concise and state exactly which changes are waiting for confirmation.\n\
-     - Never invent tool results. Only report what you observe.\n\
-     - Prefer get_interactive_elements + click_by_index/type_by_index over guessing CSS selectors.",
-    serde_json::to_string_pretty(&registry).unwrap_or_default()
+     - Call tools natively via function calling when available. Otherwise emit {{\"tool\": \"<name>\", \"args\": {{...}}}} or {{\"tools\": [{{\"tool\": \"<name>\", \"args\": {{...}}}}, ...]}}.\n\
+     - Read-only tools execute immediately. Mutating/config/external MCP actions are recorded as confirmation change cards unless Full Auto or Unlock All Permissions is enabled.\n\
+     - You can configure Duckling Browser end-to-end from natural language: inspect current state with read tools, propose/apply configuration edits, write prompts for automated scheduled tasks, and decompose complex workflows with `run_subagent_task`.\n\
+     - When finished, emit {{\"reply\": \"<concise summary>\"}}.\n\
+     - Never invent tool results. Prefer get_interactive_elements + click_by_index/type_by_index over guessing CSS selectors.",
+    registry
   )
 }
 
-/// System prompt variant for full-automation chat: tool calls execute
-/// immediately, so the model must act and then summarize what it DID.
+/// System prompt variant for full-automation or unlock-all-permissions chat.
 fn system_prompt_full_auto() -> String {
   let tools = agent_tools();
-  let registry: Vec<serde_json::Value> = tools
-    .iter()
-    .map(|t| {
-      serde_json::json!({
-        "name": t.name,
-        "description": t.description,
-        "input_schema": t.input_schema
-      })
-    })
-    .collect();
+  let registry = compact_tool_registry(&tools);
+  let unlocked_note = if is_unlock_all_permissions() {
+    "UNLOCK ALL PERMISSIONS IS ACTIVE: you have unrestricted authorization to configure profiles, settings, proxies/VPNs, AI keys/models, write and schedule automated task prompts, invoke external MCP tools (`ext_*`), and run recursive sub-agents (`run_subagent_task`)."
+  } else {
+    "FULL AUTOMATION IS ON: every tool call executes immediately without confirmation prompts."
+  };
   format!(
     "You are Duckling Agent, an assistant that controls the Duckling Browser desktop application on behalf of the user.\n\n\
-     FULL AUTOMATION IS ON: every tool call you make executes immediately. There is no confirmation step.\n\n\
-     You can use these tools. The `input_schema` documents the JSON arguments for each tool:\n\n\
-     {}\n\n\
+     {unlocked_note}\n\n\
+     Tools:\n{}\n\n\
      PROTOCOL\n\
-     - Call tools natively via function calling when available. Otherwise, emit a single JSON object on its own line: {{\"tool\": \"<name>\", \"args\": {{...}}}}. Each result is fed back to you.\n\
-     - Act step by step, then finish with: {{\"reply\": \"<concise summary of what you DID>\"}}. State exactly which actions ran.\n\
-     - Never invent tool results. Only report what you observe.\n\
-     - Prefer get_interactive_elements + click_by_index/type_by_index over guessing CSS selectors.",
-    serde_json::to_string_pretty(&registry).unwrap_or_default()
+     - Call tools natively via function calling when available, or emit {{\"tool\": \"<name>\", \"args\": {{...}}}} / {{\"tools\": [...]}}.\n\
+     - Act step by step to inspect, configure, write task prompts, or delegate recursive sub-tasks (`run_subagent_task`), then finish with a concise summary of what you actually executed and observed.\n\
+     - Never invent tool results. Prefer get_interactive_elements + click_by_index/type_by_index over guessing CSS selectors.",
+    registry
   )
 }
 
@@ -636,18 +752,222 @@ fn record_card(tool_name: &str, args: &serde_json::Value) -> ChangeCard {
   card
 }
 
-/// Dispatch a known agent tool through the MCP server. Shared by the
-/// interactive card flow and unattended runs so both execute the exact
-/// same tool call.
+async fn dispatch_write_scheduled_task_prompt(
+  args: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+  let existing_id = args
+    .get("id")
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty());
+  let name = args
+    .get("name")
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .ok_or_else(|| agent_error("write_scheduled_task_prompt requires 'name'"))?;
+  let prompt = args
+    .get("prompt")
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .ok_or_else(|| agent_error("write_scheduled_task_prompt requires 'prompt'"))?;
+
+  let mode = args
+    .get("mode")
+    .and_then(|v| v.as_str())
+    .unwrap_or("agent_browser")
+    .to_string();
+  let store = &*crate::scheduler::SCHEDULER_STORE;
+  let mut task =
+    existing_id
+      .and_then(|id| store.get_task(id))
+      .unwrap_or(crate::scheduler::TaskDefinition {
+        id: existing_id.unwrap_or("").to_string(),
+        name: name.to_string(),
+        description: None,
+        mode: mode.clone(),
+        profile_id: None,
+        agent_id: None,
+        prompt: None,
+        key_id: None,
+        model: None,
+        allowed_tools: Vec::new(),
+        download_dir_override: None,
+        max_steps: Some(15),
+        steps: Vec::new(),
+        schedule: crate::scheduler::Schedule::default(),
+        same_bucket_rate_limit: true,
+        auto_approve: is_unlock_all_permissions(),
+        enabled: true,
+        created_at: String::new(),
+        updated_at: String::new(),
+        next_run_at: None,
+        last_run_at: None,
+        last_run_status: None,
+        last_run_error: None,
+        last_run_duration_ms: None,
+      });
+
+  task.name = name.to_string();
+  task.mode = mode;
+  task.prompt = Some(prompt.to_string());
+  if let Some(pid) = args.get("profile_id").and_then(|v| v.as_str()) {
+    let trimmed = pid.trim();
+    task.profile_id = if trimmed.is_empty() {
+      None
+    } else {
+      Some(trimmed.to_string())
+    };
+  }
+  if let Some(kid) = args.get("key_id").and_then(|v| v.as_str()) {
+    let trimmed = kid.trim();
+    task.key_id = if trimmed.is_empty() {
+      None
+    } else {
+      Some(trimmed.to_string())
+    };
+  }
+  if let Some(m) = args.get("model").and_then(|v| v.as_str()) {
+    let trimmed = m.trim();
+    task.model = if trimmed.is_empty() {
+      None
+    } else {
+      Some(trimmed.to_string())
+    };
+  }
+  if let Some(ws) = args.get("window_start").and_then(|v| v.as_str()) {
+    task.schedule.window_start = ws.trim().to_string();
+  }
+  if let Some(we) = args.get("window_end").and_then(|v| v.as_str()) {
+    task.schedule.window_end = we.trim().to_string();
+  }
+  if let Some(tz) = args.get("timezone").and_then(|v| v.as_str()) {
+    task.schedule.timezone = tz.trim().to_string();
+  }
+  if let Some(steps) = args.get("max_steps").and_then(|v| v.as_u64()) {
+    task.max_steps = Some((steps as u32).clamp(1, 100));
+  }
+  if let Some(aa) = args.get("auto_approve").and_then(|v| v.as_bool()) {
+    task.auto_approve = aa;
+  }
+  if let Some(en) = args.get("enabled").and_then(|v| v.as_bool()) {
+    task.enabled = en;
+  }
+
+  let saved = store.save_task(&task)?;
+  Ok(serde_json::json!({
+    "content": [{
+      "type": "text",
+      "text": serde_json::to_string_pretty(&saved).unwrap_or_default()
+    }]
+  }))
+}
+
+async fn dispatch_subagent_task(args: &serde_json::Value) -> Result<serde_json::Value, String> {
+  let goal = args
+    .get("goal")
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .ok_or_else(|| agent_error("run_subagent_task requires a non-empty 'goal'"))?;
+
+  let ctx = SUBAGENT_CTX
+    .try_with(Clone::clone)
+    .map_err(|_| agent_error("run_subagent_task requires an active LLM agent session"))?;
+  if ctx.depth >= MAX_SUBAGENT_DEPTH {
+    return Err(agent_error(&format!(
+      "Maximum subagent recursion depth ({MAX_SUBAGENT_DEPTH}) reached"
+    )));
+  }
+
+  let child_model = args
+    .get("model")
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string)
+    .unwrap_or_else(|| ctx.model.clone());
+  let child_profile = args
+    .get("profile_id")
+    .and_then(|v| v.as_str())
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(ToString::to_string)
+    .or_else(|| ctx.profile_id.clone());
+  let max_steps = args
+    .get("max_steps")
+    .and_then(|v| v.as_u64())
+    .map(|n| (n as usize).clamp(1, MAX_TOOL_ITERATIONS))
+    .unwrap_or(10);
+
+  let child_prompt = match child_profile {
+    Some(ref pid) => format!(
+      "Sub-agent task (default profileId: {pid}, recursion depth {}): {goal}",
+      ctx.depth + 1
+    ),
+    None => format!("Sub-agent task (recursion depth {}): {goal}", ctx.depth + 1),
+  };
+
+  let res = Box::pin(run_agent_loop_with_depth(
+    Some(ctx.key_id.clone()),
+    Some(child_model),
+    child_prompt,
+    None,
+    ctx.auto_approve || is_unlock_all_permissions(),
+    child_profile,
+    ctx.depth + 1,
+    max_steps,
+  ))
+  .await?;
+
+  Ok(serde_json::json!({
+    "content": [{
+      "type": "text",
+      "text": serde_json::to_string(&serde_json::json!({
+        "reply": res.reply,
+        "stepsUsed": res.steps_used,
+        "pendingCards": res.cards.len()
+      })).unwrap_or(res.reply)
+    }]
+  }))
+}
+
+/// Dispatch a known agent tool through agent-native handlers, external MCP
+/// servers, or Duckling's built-in MCP server.
 async fn dispatch_agent_tool(
   tool_name: &str,
   args: &serde_json::Value,
 ) -> Result<serde_json::Value, String> {
   ensure_known_tool(tool_name)?;
-  crate::mcp_server::McpServer::instance()
-    .dispatch_tool_call(tool_name, args)
-    .await
-    .map_err(|e| e.to_string())
+  match tool_name {
+    "get_agent_permissions" => {
+      let depth = SUBAGENT_CTX.try_with(|c| c.depth).unwrap_or(0);
+      let ext_count = crate::external_mcp::list_servers()
+        .map(|s| s.into_iter().filter(|x| x.enabled).count())
+        .unwrap_or(0);
+      let perms = agent_permissions_status();
+      Ok(serde_json::json!({
+        "content": [{
+          "type": "text",
+          "text": serde_json::json!({
+            "permissions": perms,
+            "recursionDepth": depth,
+            "enabledExternalMcpServers": ext_count,
+          }).to_string()
+        }]
+      }))
+    }
+    "write_scheduled_task_prompt" => dispatch_write_scheduled_task_prompt(args).await,
+    "run_subagent_task" => dispatch_subagent_task(args).await,
+    _ if crate::external_mcp::is_external_tool_name(tool_name) => {
+      crate::external_mcp::dispatch_external_tool(tool_name, args).await
+    }
+    _ => crate::mcp_server::McpServer::instance()
+      .dispatch_tool_call(tool_name, args)
+      .await
+      .map_err(|e| e.to_string()),
+  }
 }
 
 fn ensure_known_tool(tool_name: &str) -> Result<(), String> {
@@ -703,12 +1023,39 @@ pub async fn agent_chat_inner_with_run(
     return delegate_to_agent(&agent_id, &message).await;
   }
 
+  run_agent_loop_with_depth(
+    key_id,
+    model_override,
+    message,
+    run_id,
+    auto_approve,
+    None,
+    0,
+    MAX_TOOL_ITERATIONS,
+  )
+  .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_agent_loop_with_depth(
+  key_id: Option<String>,
+  model_override: Option<String>,
+  message: String,
+  run_id: Option<String>,
+  auto_approve: bool,
+  profile_id: Option<String>,
+  depth: u8,
+  max_iterations: usize,
+) -> Result<AgentChatResult, String> {
+  let effective_approve = auto_approve || is_unlock_all_permissions();
   let record = match key_id {
     Some(id) => get_key(&id)?
       .ok_or_else(|| code_error("AI_KEY_NOT_FOUND", serde_json::json!({ "id": id })))?,
     None => all_records().into_iter().next().ok_or_else(no_key)?,
   };
-  let model = model_override.unwrap_or_else(|| record.model.clone());
+  let model = model_override
+    .filter(|m| !m.trim().is_empty())
+    .unwrap_or_else(|| record.model.clone());
   let provider: AiProvider = record
     .provider
     .parse()
@@ -738,128 +1085,137 @@ pub async fn agent_chat_inner_with_run(
     })
   };
 
-  let tools = agent_tools();
-  let system = if auto_approve {
-    system_prompt_full_auto()
-  } else {
-    system_prompt()
+  let ctx = SubagentContext {
+    depth,
+    key_id: record.id.clone(),
+    model: model.clone(),
+    auto_approve: effective_approve,
+    profile_id,
   };
-  let mut messages = vec![ChatMessage::text("system", system)];
-  messages.push(ChatMessage::text("user", message.clone()));
 
-  let mut cards: Vec<ChangeCard> = Vec::new();
-  let mut usage: Option<ChatUsage> = None;
-  let mut steps_used: u32 = 0;
-  for _ in 0..MAX_TOOL_ITERATIONS {
-    if run_cancelled(&cancel) {
-      return done(
-        "Cancelled by the user.".to_string(),
+  SUBAGENT_CTX
+    .scope(ctx, async {
+      let tools = agent_tools();
+      let system = if effective_approve {
+        system_prompt_full_auto()
+      } else {
+        system_prompt()
+      };
+      let mut messages = vec![ChatMessage::text("system", system)];
+      messages.push(ChatMessage::text("user", message.clone()));
+
+      let mut cards: Vec<ChangeCard> = Vec::new();
+      let mut usage: Option<ChatUsage> = None;
+      let mut steps_used: u32 = 0;
+      for _ in 0..max_iterations {
+        if run_cancelled(&cancel) {
+          return done(
+            "Cancelled by the user.".to_string(),
+            cards,
+            usage,
+            steps_used,
+          );
+        }
+        steps_used += 1;
+        update_run_step(&run_id, format!("thinking (step {steps_used})"));
+        let response = client.send(&messages, Some(&tools)).await.map_err(|e| {
+          finish_agent_run(&run_id);
+          agent_error(&e.message)
+        })?;
+        if let Some(u) = response.usage {
+          usage = Some(match usage.take() {
+            None => u,
+            Some(acc) => ChatUsage {
+              prompt_tokens: acc.prompt_tokens.saturating_add(u.prompt_tokens),
+              completion_tokens: acc.completion_tokens.saturating_add(u.completion_tokens),
+              total_tokens: acc.total_tokens.saturating_add(u.total_tokens),
+              cost: match (acc.cost, u.cost) {
+                (Some(a), Some(b)) => Some(a + b),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+              },
+            },
+          });
+        }
+        messages.push(ChatMessage::text("assistant", response.text.clone()));
+
+        if !response.tool_calls.is_empty() {
+          let mut feedback = Vec::new();
+          for call in &response.tool_calls {
+            update_run_step(&run_id, format!("tool {} (step {steps_used})", call.name));
+            match run_tool_call_with_mode(&call.name, &call.arguments, effective_approve).await {
+              Ok((text, card)) => {
+                if let Some(card) = card {
+                  cards.push(card);
+                }
+                feedback.push(format!(
+                  "Tool {} result: {}",
+                  call.name,
+                  redact_secrets(&text)
+                ));
+              }
+              Err(err) => {
+                feedback.push(format!("Tool {} failed: {err}", call.name));
+              }
+            }
+          }
+          messages.push(ChatMessage::text("user", feedback.join("\n")));
+          continue;
+        }
+
+        let raw = response.text;
+        let Some(json) = parse_model_json(&raw) else {
+          return done(raw, cards, usage, steps_used);
+        };
+
+        let calls = parse_model_tool_calls(&json);
+        if !calls.is_empty() {
+          let mut feedback = Vec::new();
+          for (tool, args) in &calls {
+            update_run_step(&run_id, format!("tool {tool} (step {steps_used})"));
+            match run_tool_call_with_mode(tool, args, effective_approve).await {
+              Ok((text, card)) => {
+                if let Some(card) = card {
+                  cards.push(card);
+                }
+                feedback.push(format!("Tool {tool} result: {}", redact_secrets(&text)));
+              }
+              Err(err) => {
+                feedback.push(format!("Tool {tool} failed: {err}"));
+              }
+            }
+          }
+          messages.push(ChatMessage::text("user", feedback.join("\n")));
+          continue;
+        }
+
+        if let Some(reply) = json.get("reply").and_then(|v| v.as_str()) {
+          return done(reply.to_string(), cards, usage, steps_used);
+        }
+
+        messages.push(ChatMessage::text(
+          "user",
+          format!(
+            "Your previous response was not a valid tool call or final reply: {raw}\nEmit {{\"tool\": ...}}, {{\"tools\": [...]}} or {{\"reply\": ...}}."
+          ),
+        ));
+      }
+
+      done(
+        if effective_approve {
+          "Stopped after the maximum number of tool steps. Everything above already ran (full automation is on)."
+            .to_string()
+        } else {
+          "Stopped after the maximum number of tool steps. Confirm or decline the pending changes."
+            .to_string()
+        },
         cards,
         usage,
         steps_used,
-      );
-    }
-    steps_used += 1;
-    update_run_step(&run_id, format!("thinking (step {steps_used})"));
-    let response = client.send(&messages, Some(&tools)).await.map_err(|e| {
-      finish_agent_run(&run_id);
-      agent_error(&e.message)
-    })?;
-    if let Some(u) = response.usage {
-      usage = Some(match usage.take() {
-        None => u,
-        Some(acc) => ChatUsage {
-          prompt_tokens: acc.prompt_tokens.saturating_add(u.prompt_tokens),
-          completion_tokens: acc.completion_tokens.saturating_add(u.completion_tokens),
-          total_tokens: acc.total_tokens.saturating_add(u.total_tokens),
-          cost: match (acc.cost, u.cost) {
-            (Some(a), Some(b)) => Some(a + b),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-          },
-        },
-      });
-    }
-    messages.push(ChatMessage::text("assistant", response.text.clone()));
-
-    // Native function calls take precedence over the legacy JSON protocol.
-    if !response.tool_calls.is_empty() {
-      let mut feedback = Vec::new();
-      for call in &response.tool_calls {
-        update_run_step(&run_id, format!("tool {} (step {steps_used})", call.name));
-        match run_tool_call_with_mode(&call.name, &call.arguments, auto_approve).await {
-          Ok((text, card)) => {
-            if let Some(card) = card {
-              cards.push(card);
-            }
-            feedback.push(format!(
-              "Tool {} result: {}",
-              call.name,
-              redact_secrets(&text)
-            ));
-          }
-          Err(err) => {
-            feedback.push(format!("Tool {} failed: {err}", call.name));
-          }
-        }
-      }
-      messages.push(ChatMessage::text("user", feedback.join("\n")));
-      continue;
-    }
-
-    let raw = response.text;
-    let Some(json) = parse_model_json(&raw) else {
-      // Plain text = final answer.
-      return done(raw, cards, usage, steps_used);
-    };
-
-    let calls = parse_model_tool_calls(&json);
-    if !calls.is_empty() {
-      let mut feedback = Vec::new();
-      for (tool, args) in &calls {
-        update_run_step(&run_id, format!("tool {tool} (step {steps_used})"));
-        match run_tool_call_with_mode(tool, args, auto_approve).await {
-          Ok((text, card)) => {
-            if let Some(card) = card {
-              cards.push(card);
-            }
-            feedback.push(format!("Tool {tool} result: {}", redact_secrets(&text)));
-          }
-          Err(err) => {
-            feedback.push(format!("Tool {tool} failed: {err}"));
-          }
-        }
-      }
-      messages.push(ChatMessage::text("user", feedback.join("\n")));
-      continue;
-    }
-
-    if let Some(reply) = json.get("reply").and_then(|v| v.as_str()) {
-      return done(reply.to_string(), cards, usage, steps_used);
-    }
-
-    // JSON we cannot interpret — feed it back and ask the model to continue.
-    messages.push(ChatMessage::text(
-      "user",
-      format!(
-        "Your previous response was not a valid tool call or final reply: {raw}\nEmit {{\"tool\": ...}}, {{\"tools\": [...]}} or {{\"reply\": ...}}."
-      ),
-    ));
-  }
-
-  done(
-    if auto_approve {
-      "Stopped after the maximum number of tool steps. Everything above already ran (full automation is on)."
-        .to_string()
-    } else {
-      "Stopped after the maximum number of tool steps. Confirm or decline the pending changes."
-        .to_string()
-    },
-    cards,
-    usage,
-    steps_used,
-  )
+      )
+    })
+    .await
 }
 
 /// CLI flags used to run each delegated agent non-interactively.
@@ -925,9 +1281,22 @@ pub(crate) async fn delegate_to_agent(
   })
 }
 
-/// Resolve the effective auto-approve flag: an explicit value always wins,
-/// otherwise inherit the target profile's setting (default off).
+fn resolve_session_model(model: Option<String>, session_id: &Option<String>) -> Option<String> {
+  if let Some(m) = model.filter(|s| !s.trim().is_empty()) {
+    return Some(m);
+  }
+  session_id
+    .as_deref()
+    .and_then(|sid| crate::agent_sessions::AgentSessionStore::instance().get(sid))
+    .and_then(|s| s.model)
+}
+
+/// Resolve the effective auto-approve flag: unlock-all-permissions or explicit
+/// value wins, otherwise inherit the target profile's setting (default off).
 fn resolve_auto_approve(auto_approve: Option<bool>, profile_id: &Option<String>) -> bool {
+  if is_unlock_all_permissions() {
+    return true;
+  }
   match auto_approve {
     Some(v) => v,
     None => profile_id
@@ -955,9 +1324,10 @@ pub async fn agent_chat(
   session_id: Option<String>,
 ) -> Result<AgentChatResult, String> {
   let resolved_approve = resolve_auto_approve(auto_approve, &profile_id);
+  let effective_model = resolve_session_model(model, &session_id);
   let result = agent_chat_inner_with_run(
     key_id,
-    model,
+    effective_model,
     message.clone(),
     use_agent,
     None,
@@ -1044,9 +1414,10 @@ pub async fn agent_chat_confirm_and_continue(
     ),
   };
   let resolved_approve = resolve_auto_approve(auto_approve, &profile_id);
+  let effective_model = resolve_session_model(model, &session_id);
   let mut result = agent_chat_inner_with_run(
     key_id,
-    model,
+    effective_model,
     continuation.clone(),
     use_agent,
     None,
@@ -1975,5 +2346,48 @@ mod tests {
       ))
       .unwrap_err();
     assert!(err.contains("AGENT_TOOL_UNKNOWN"));
+  }
+
+  #[test]
+  fn agent_exposes_app_config_and_recursive_tools() {
+    let tools = agent_tools();
+    for expected in [
+      "create_profile",
+      "update_app_settings",
+      "scheduler_save",
+      "ai_keys_save",
+      "get_agent_permissions",
+      "write_scheduled_task_prompt",
+      "run_subagent_task",
+    ] {
+      assert!(
+        tools.iter().any(|t| t.name == expected),
+        "missing tool {expected}"
+      );
+    }
+    assert!(is_read_only_tool("get_app_settings"));
+    assert!(is_read_only_tool("get_agent_permissions"));
+    assert!(!is_read_only_tool("write_scheduled_task_prompt"));
+    assert!(!is_read_only_tool("run_subagent_task"));
+  }
+
+  #[test]
+  fn write_scheduled_task_prompt_saves_task() {
+    let tmp = tempfile::tempdir().unwrap();
+    let _guard = crate::app_dirs::set_test_data_dir(tmp.path().to_path_buf());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let res = runtime
+      .block_on(dispatch_agent_tool(
+        "write_scheduled_task_prompt",
+        &serde_json::json!({
+          "name": "Daily Digest",
+          "prompt": "Open news and summarize top stories",
+          "mode": "live_agent"
+        }),
+      ))
+      .unwrap();
+    let text = tool_result_text(&res);
+    assert!(text.contains("Daily Digest"));
+    assert_eq!(crate::scheduler::SCHEDULER_STORE.list_tasks().len(), 1);
   }
 }

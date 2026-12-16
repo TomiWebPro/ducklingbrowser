@@ -740,7 +740,34 @@
     "mcpToggleFailed": "MCP サーバーの切り替えに失敗しました",
     "openSettings": "統合設定を開く",
     "apiRunningOn": "実行中",
-    "apiExampleRequest": "リクエスト例"
+    "apiExampleRequest": "リクエスト例",
+    "externalMcp": {
+      "title": "外部 MCP サーバー（エージェントのツールを拡張）",
+      "description": "インストール済みツール、ディレクトリ、またはカスタム HTTP/stdio から外部 MCP を接続します。",
+      "addCustom": "カスタム MCP を追加",
+      "serverName": "サーバー名",
+      "transport": "トランスポート",
+      "url": "サーバー URL",
+      "headersOptional": "ヘッダー（1行につき KEY=VALUE、任意）",
+      "command": "コマンド",
+      "args": "引数",
+      "envOptional": "環境変数（1行につき KEY=VALUE、任意）",
+      "configuredLabel": "接続済み外部 MCP",
+      "toolsCount": "{{count}} 個のツール",
+      "testTools": "テストしてツールを取得",
+      "discoveredLabel": "PC 上で検出",
+      "scanInstalled": "設定をスキャン",
+      "noneDiscovered": "ローカルの Claude / Cursor / Windsurf / OpenCode / Antigravity 設定に追加の MCP は見つかりませんでした。",
+      "importedBadge": "インポート済み",
+      "import": "インポート",
+      "configureEnvTitle": "{{name}} の環境変数を設定",
+      "directoryLabel": "人気 MCP ディレクトリ",
+      "installedBadge": "追加済み",
+      "imported": "{{name}} MCP サーバーをインポートしました",
+      "installed": "{{name}} MCP サーバーを追加しました",
+      "tested": "MCP サーバーから {{count}} 個のツールを取得しました",
+      "nameRequired": "サーバー名を入力してください"
+    }
   },
   "import": {
     "title": "プロファイルをインポート",
@@ -1930,7 +1957,9 @@
     "llmUnknownProvider": "不明なAIプロバイダー: {{provider}}",
     "llmEmptyMessages": "メッセージは空にできません",
     "llmRequestFailed": "LLMリクエストに失敗しました: {{detail}}",
-    "llmRetryExhausted": "リトライ後もLLMリクエストに失敗しました: {{detail}}"
+    "llmRetryExhausted": "リトライ後もLLMリクエストに失敗しました: {{detail}}",
+    "externalMcpNotFound": "外部 MCP サーバーが見つかりません",
+    "invalidInput": "無効な入力です: {{detail}}"
   },
   "rail": {
     "profiles": "プロファイル",
@@ -2224,7 +2253,10 @@
     "modelsLiveFailed": "モデル一覧を取得できませんでした — 既知の候補を表示しています",
     "filterModels": "モデルを絞り込む",
     "filterNoMatch": "一致するモデルがありません",
-    "modelsNeedKey": "先にAPIキーを入力してください — このプロバイダーは認証済みリクエストにのみモデル一覧を返します。"
+    "modelsNeedKey": "先にAPIキーを入力してください — このプロバイダーは認証済みリクエストにのみモデル一覧を返します。",
+    "pickModel": "モデルを選択",
+    "modelFilterPlaceholder": "モデルを絞り込みまたは入力...",
+    "modelUpdated": "デフォルトモデルを {{model}} に更新しました"
   },
   "agentChat": {
     "title": "AIエージェント",
@@ -2253,7 +2285,12 @@
     "confirmAndContinueHint": "Approve all pending actions and let the agent continue with the results",
     "cancelRun": "Stop",
     "executedOk": "Executed {{count}} approved action(s)",
-    "renamePlaceholder": "Chat name"
+    "renamePlaceholder": "Chat name",
+    "useCustomModel": "\"{{model}}\" を使用",
+    "unlockAllPermissions": "すべての権限を解除",
+    "unlockAllHint": "確認なしでアプリ設定、スケジュールプロンプト作成、再帰サブエージェント、外部 MCP ツールを実行します（または --unlock-all-permissions で起動）。",
+    "unlockAllActive": "全権限が有効です：アプリ設定、プロンプト予約、外部 MCP、再帰サブエージェント（最大 {{depth}} 階層）が自動実行されます。",
+    "unlockAllCliActive": "--unlock-all-permissions で起動中：このセッションでは全設定・プロンプト作成・外部 MCP・再帰サブエージェント（最大 {{depth}} 階層）が有効です。"
   },
   "changeCard": {
     "sectionTitle": "提案された変更",

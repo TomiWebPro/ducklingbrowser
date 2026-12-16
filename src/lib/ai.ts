@@ -27,6 +27,61 @@ export interface McpAgentInfo {
   detected: boolean;
 }
 
+export interface AgentPermissionsStatus {
+  cliUnlocked: boolean;
+  settingsUnlocked: boolean;
+  effectiveUnlocked: boolean;
+  maxSubagentDepth: number;
+}
+
+export interface ExternalMcpToolInfo {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface ExternalMcpServerInfo {
+  id: string;
+  name: string;
+  transport: "stdio" | "http" | string;
+  command?: string | null;
+  args: string[];
+  envKeys: string[];
+  url?: string | null;
+  headerKeys: string[];
+  enabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+  cachedTools: ExternalMcpToolInfo[];
+  lastError?: string | null;
+  lastCheckedAt?: string | null;
+}
+
+export interface ExternalMcpCatalogEntry {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  transport: "stdio" | "http" | string;
+  command?: string | null;
+  args: string[];
+  requiredEnv: string[];
+  url?: string | null;
+  docsUrl: string;
+}
+
+export interface DiscoveredMcpInfo {
+  sourceClient: string;
+  name: string;
+  transport: "stdio" | "http" | string;
+  command?: string | null;
+  args: string[];
+  envKeys: string[];
+  url?: string | null;
+  headerKeys: string[];
+  alreadyImported: boolean;
+}
+
 export type AiTab = "chat" | "endpoints";
 
 export interface ProviderMeta {

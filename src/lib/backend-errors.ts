@@ -89,6 +89,8 @@ export type BackendErrorCode =
   | "LLM_EMPTY_MESSAGES"
   | "LLM_REQUEST_FAILED"
   | "LLM_RETRY_EXHAUSTED"
+  | "EXTERNAL_MCP_NOT_FOUND"
+  | "INVALID_INPUT"
   | "INTERNAL_ERROR";
 
 export interface BackendError {
@@ -336,6 +338,12 @@ export function translateBackendError(t: TFunction, err: unknown): string {
       });
     case "LLM_RETRY_EXHAUSTED":
       return t("backendErrors.llmRetryExhausted", {
+        detail: parsed.params?.detail ?? "",
+      });
+    case "EXTERNAL_MCP_NOT_FOUND":
+      return t("backendErrors.externalMcpNotFound");
+    case "INVALID_INPUT":
+      return t("backendErrors.invalidInput", {
         detail: parsed.params?.detail ?? "",
       });
     case "CLEAR_ON_CLOSE_UNAVAILABLE":

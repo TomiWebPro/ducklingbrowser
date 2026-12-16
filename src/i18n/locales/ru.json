@@ -740,7 +740,34 @@
     "mcpToggleFailed": "Не удалось переключить MCP сервер",
     "openSettings": "Открыть настройки интеграций",
     "apiRunningOn": "Запущен на",
-    "apiExampleRequest": "Пример запроса"
+    "apiExampleRequest": "Пример запроса",
+    "externalMcp": {
+      "title": "Внешние MCP-серверы (больше инструментов для агента)",
+      "description": "Подключайте внешние MCP-серверы из установленных программ, каталога или по HTTP/stdio.",
+      "addCustom": "Добавить свой MCP",
+      "serverName": "Имя сервера",
+      "transport": "Транспорт",
+      "url": "URL сервера",
+      "headersOptional": "Заголовки (KEY=VALUE по строкам, необязательно)",
+      "command": "Команда",
+      "args": "Аргументы",
+      "envOptional": "Переменные среды (KEY=VALUE по строкам, необязательно)",
+      "configuredLabel": "Подключённые внешние MCP",
+      "toolsCount": "{{count}} инстр.",
+      "testTools": "Проверить и загрузить инструменты",
+      "discoveredLabel": "Обнаружены на компьютере",
+      "scanInstalled": "Сканировать конфиги",
+      "noneDiscovered": "Дополнительные внешние MCP не найдены в локальных конфигах Claude, Cursor, Windsurf, OpenCode или Antigravity.",
+      "importedBadge": "Импортирован",
+      "import": "Импортировать",
+      "configureEnvTitle": "Настройка среды для {{name}}",
+      "directoryLabel": "Популярный каталог MCP",
+      "installedBadge": "Добавлен",
+      "imported": "MCP-сервер {{name}} импортирован",
+      "installed": "MCP-сервер {{name}} добавлен",
+      "tested": "Загружено инструментов с MCP-сервера: {{count}}",
+      "nameRequired": "Введите имя сервера"
+    }
   },
   "import": {
     "title": "Импорт профиля",
@@ -1930,7 +1957,9 @@
     "llmUnknownProvider": "Неизвестный провайдер ИИ: {{provider}}",
     "llmEmptyMessages": "Список сообщений не может быть пустым",
     "llmRequestFailed": "Ошибка запроса LLM: {{detail}}",
-    "llmRetryExhausted": "Ошибка запроса LLM после повторных попыток: {{detail}}"
+    "llmRetryExhausted": "Ошибка запроса LLM после повторных попыток: {{detail}}",
+    "externalMcpNotFound": "Внешний MCP-сервер не найден",
+    "invalidInput": "Некорректный ввод: {{detail}}"
   },
   "rail": {
     "profiles": "Профили",
@@ -2224,7 +2253,10 @@
     "modelsLiveFailed": "Не удалось загрузить модели — показаны известные значения",
     "filterModels": "Фильтр моделей",
     "filterNoMatch": "Нет подходящих моделей",
-    "modelsNeedKey": "Сначала введите API-ключ — этот провайдер показывает модели только для авторизованных запросов."
+    "modelsNeedKey": "Сначала введите API-ключ — этот провайдер показывает модели только для авторизованных запросов.",
+    "pickModel": "Выбрать модель",
+    "modelFilterPlaceholder": "Фильтр или своя модель...",
+    "modelUpdated": "Модель по умолчанию обновлена на {{model}}"
   },
   "agentChat": {
     "title": "ИИ-агент",
@@ -2253,7 +2285,12 @@
     "confirmAndContinueHint": "Approve all pending actions and let the agent continue with the results",
     "cancelRun": "Stop",
     "executedOk": "Executed {{count}} approved action(s)",
-    "renamePlaceholder": "Chat name"
+    "renamePlaceholder": "Chat name",
+    "useCustomModel": "Использовать \"{{model}}\"",
+    "unlockAllPermissions": "Разблокировать все права",
+    "unlockAllHint": "Разрешить полную настройку приложения, создание промптов расписания, рекурсивных субагентов и внешние MCP без подтверждения.",
+    "unlockAllActive": "Все права разблокированы: настройки, планировщик промптов, внешние MCP и рекурсивные субагенты (до {{depth}} уровней) выполняются автоматически.",
+    "unlockAllCliActive": "Запущено с --unlock-all-permissions: все права, внешние MCP и рекурсивные субагенты (до {{depth}} уровней) активны в этой сессии."
   },
   "changeCard": {
     "sectionTitle": "Предложенные изменения",

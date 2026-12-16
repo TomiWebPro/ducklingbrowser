@@ -740,7 +740,34 @@
     "mcpToggleFailed": "Failed to toggle MCP server",
     "openSettings": "Open Integrations Settings",
     "apiRunningOn": "Running on",
-    "apiExampleRequest": "Example request"
+    "apiExampleRequest": "Example request",
+    "externalMcp": {
+      "title": "External MCP servers (Give your AI agent more tools)",
+      "description": "Connect external MCP servers from installed tools, the directory, or custom HTTP/stdio endpoints so Duckling Agent can use their tools.",
+      "addCustom": "Add custom MCP",
+      "serverName": "Server name",
+      "transport": "Transport",
+      "url": "Server URL",
+      "headersOptional": "Headers (KEY=VALUE per line, optional)",
+      "command": "Command",
+      "args": "Arguments",
+      "envOptional": "Environment variables (KEY=VALUE per line, optional)",
+      "configuredLabel": "Connected external MCPs",
+      "toolsCount": "{{count}} tools",
+      "testTools": "Test & fetch tools",
+      "discoveredLabel": "Detected on your computer",
+      "scanInstalled": "Scan configs",
+      "noneDiscovered": "No additional external MCP servers found in local Claude, Cursor, Windsurf, OpenCode, or Antigravity configs.",
+      "importedBadge": "Imported",
+      "import": "Import",
+      "configureEnvTitle": "Configure {{name}} environment",
+      "directoryLabel": "Popular MCP directory",
+      "installedBadge": "Added",
+      "imported": "Imported {{name}} MCP server",
+      "installed": "Added {{name}} MCP server",
+      "tested": "Fetched {{count}} tool(s) from MCP server",
+      "nameRequired": "Enter a server name"
+    }
   },
   "import": {
     "title": "Import Profile",
@@ -1930,7 +1957,9 @@
     "llmUnknownProvider": "Unknown AI provider: {{provider}}",
     "llmEmptyMessages": "Messages cannot be empty",
     "llmRequestFailed": "LLM request failed: {{detail}}",
-    "llmRetryExhausted": "LLM request failed after retries: {{detail}}"
+    "llmRetryExhausted": "LLM request failed after retries: {{detail}}",
+    "externalMcpNotFound": "External MCP server not found",
+    "invalidInput": "Invalid input: {{detail}}"
   },
   "rail": {
     "profiles": "Profiles",
@@ -2224,7 +2253,10 @@
     "modelsLiveFailed": "Could not load the live models — showing known defaults",
     "filterModels": "Filter models",
     "filterNoMatch": "No matching models",
-    "modelsNeedKey": "Enter an API key first — this provider only lists models for authenticated requests."
+    "modelsNeedKey": "Enter an API key first — this provider only lists models for authenticated requests.",
+    "pickModel": "Pick model",
+    "modelFilterPlaceholder": "Filter or enter custom model...",
+    "modelUpdated": "Default model updated to {{model}}"
   },
   "agentChat": {
     "title": "AI Agent",
@@ -2253,7 +2285,12 @@
     "confirmAndContinueHint": "Approve all pending actions and let the agent continue with the results",
     "cancelRun": "Stop",
     "executedOk": "Executed {{count}} approved action(s)",
-    "renamePlaceholder": "Chat name"
+    "renamePlaceholder": "Chat name",
+    "useCustomModel": "Use \"{{model}}\"",
+    "unlockAllPermissions": "Unlock all permissions",
+    "unlockAllHint": "Allow full app configuration, scheduled task prompt creation, recursive sub-agents, and external MCP tools without confirmation prompts (or launch with --unlock-all-permissions).",
+    "unlockAllActive": "Unlock all permissions is active: app config, prompt scheduling, external MCP tools, and recursive sub-agents (up to {{depth}} levels) run automatically.",
+    "unlockAllCliActive": "Launched with --unlock-all-permissions: unrestricted app config, prompt scheduling, external MCP tools, and recursive sub-agents (up to {{depth}} levels) are enabled for this session."
   },
   "changeCard": {
     "sectionTitle": "Proposed changes",

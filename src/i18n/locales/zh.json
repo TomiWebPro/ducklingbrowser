@@ -740,7 +740,34 @@
     "mcpToggleFailed": "切换 MCP 服务器失败",
     "openSettings": "打开集成设置",
     "apiRunningOn": "运行于",
-    "apiExampleRequest": "示例请求"
+    "apiExampleRequest": "示例请求",
+    "externalMcp": {
+      "title": "外部 MCP 服务器（为代理扩展更多工具）",
+      "description": "从已安装工具、热门目录或自定义 HTTP/stdio 端点接入外部 MCP 服务器，供 Duckling Agent 直接调用。",
+      "addCustom": "添加自定义 MCP",
+      "serverName": "服务器名称",
+      "transport": "传输方式",
+      "url": "服务器 URL",
+      "headersOptional": "请求头（每行 KEY=VALUE，可选）",
+      "command": "命令",
+      "args": "参数",
+      "envOptional": "环境变量（每行 KEY=VALUE，可选）",
+      "configuredLabel": "已连接的外部 MCP",
+      "toolsCount": "{{count}} 个工具",
+      "testTools": "测试并获取工具",
+      "discoveredLabel": "在本机检测到",
+      "scanInstalled": "扫描配置",
+      "noneDiscovered": "未在本地 Claude、Cursor、Windsurf、OpenCode 或 Antigravity 配置中发现更多外部 MCP。",
+      "importedBadge": "已导入",
+      "import": "导入",
+      "configureEnvTitle": "配置 {{name}} 环境变量",
+      "directoryLabel": "热门 MCP 目录",
+      "installedBadge": "已添加",
+      "imported": "已导入 {{name}} MCP 服务器",
+      "installed": "已添加 {{name}} MCP 服务器",
+      "tested": "已从 MCP 服务器获取 {{count}} 个工具",
+      "nameRequired": "请输入服务器名称"
+    }
   },
   "import": {
     "title": "导入配置文件",
@@ -1930,7 +1957,9 @@
     "llmUnknownProvider": "未知的 AI 提供商: {{provider}}",
     "llmEmptyMessages": "消息不能为空",
     "llmRequestFailed": "LLM 请求失败: {{detail}}",
-    "llmRetryExhausted": "LLM 请求在重试后仍然失败: {{detail}}"
+    "llmRetryExhausted": "LLM 请求在重试后仍然失败: {{detail}}",
+    "externalMcpNotFound": "未找到外部 MCP 服务器",
+    "invalidInput": "输入无效：{{detail}}"
   },
   "rail": {
     "profiles": "配置文件",
@@ -2224,7 +2253,10 @@
     "modelsLiveFailed": "无法加载模型列表 — 显示已知默认值",
     "filterModels": "筛选模型",
     "filterNoMatch": "没有匹配的模型",
-    "modelsNeedKey": "请先输入 API 密钥 — 此提供商仅对已验证请求返回模型列表。"
+    "modelsNeedKey": "请先输入 API 密钥 — 此提供商仅对已验证请求返回模型列表。",
+    "pickModel": "选择模型",
+    "modelFilterPlaceholder": "筛选或输入自定义模型...",
+    "modelUpdated": "默认模型已更新为 {{model}}"
   },
   "agentChat": {
     "title": "AI 智能体",
@@ -2253,7 +2285,12 @@
     "confirmAndContinueHint": "Approve all pending actions and let the agent continue with the results",
     "cancelRun": "Stop",
     "executedOk": "Executed {{count}} approved action(s)",
-    "renamePlaceholder": "Chat name"
+    "renamePlaceholder": "Chat name",
+    "useCustomModel": "使用 \"{{model}}\"",
+    "unlockAllPermissions": "解锁全部权限",
+    "unlockAllHint": "允许在无确认弹窗下进行完整应用配置、编写定时任务提示词、递归子代理及调用外部 MCP 工具（或使用 --unlock-all-permissions 启动）。",
+    "unlockAllActive": "已解锁全部权限：应用配置、提示词定时任务、外部 MCP 工具及递归子代理（最多 {{depth}} 层）将自动执行。",
+    "unlockAllCliActive": "已通过 --unlock-all-permissions 启动：当前会话已启用无限制配置、提示词调度、外部 MCP 与递归子代理（最多 {{depth}} 层）。"
   },
   "changeCard": {
     "sectionTitle": "提议的变更",
